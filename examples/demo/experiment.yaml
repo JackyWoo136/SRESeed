@@ -1,0 +1,30 @@
+experiment_id: exp_demo_payment_latency
+system_id: demo-shop
+hypothesis_claim_id: claim_payment_dependency
+environment: local
+namespace_scope:
+  - demo
+actions:
+  - action: chaos.inject_latency
+    target:
+      api_version: v1
+      kind: Service
+      name: payment
+      namespace: demo
+    parameters:
+      latency_ms: 300
+expected_observations:
+  - Checkout latency should increase after payment latency is injected.
+invariants:
+  - Checkout availability must remain above 99 percent during the experiment.
+ttl_seconds: 120
+stop_conditions:
+  - Stop if checkout error rate exceeds 1 percent.
+cleanup_actions:
+  - action: chaos.clear
+    target:
+      api_version: v1
+      kind: Service
+      name: payment
+      namespace: demo
+    parameters: {}
