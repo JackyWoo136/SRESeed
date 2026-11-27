@@ -35,8 +35,23 @@ fi
 
 kubectl config use-context "${CONTEXT}" >/dev/null
 kubectl apply -f "${ROOT_DIR}/deploy/demo/shop.yaml"
+kubectl apply -f "${ROOT_DIR}/deploy/monitoring/namespace.yaml" \
+  -f "${ROOT_DIR}/deploy/monitoring/kube-state-metrics.yaml" \
+  -f "${ROOT_DIR}/deploy/monitoring/prometheus.yaml" \
+  -f "${ROOT_DIR}/deploy/monitoring/grafana.yaml"
+kubectl create configmap grafana-dashboard \
+  --namespace sreseed-monitoring \
+  --from-file="sreseed.json=${ROOT_DIR}/deploy/monitoring/grafana-dashboard.json" \
+  --dry-run=client \
+  --output yaml | kubectl apply -f -
+kubectl rollout restart deployment/payment deployment/checkout deployment/loadgen -n sreseed-demo
 kubectl rollout status deployment/payment -n sreseed-demo --timeout=180s
 kubectl rollout status deployment/checkout -n sreseed-demo --timeout=180s
 kubectl rollout status deployment/loadgen -n sreseed-demo --timeout=180s
+kubectl rollout status deployment/kube-state-metrics -n sreseed-monitoring --timeout=600s
+kubectl rollout status deployment/prometheus -n sreseed-monitoring --timeout=600s
+kubectl rollout restart deployment/grafana -n sreseed-monitoring
+kubectl rollout status deployment/grafana -n sreseed-monitoring --timeout=600s
 
 echo "SRESeed sandbox is ready on context ${CONTEXT}."
+echo "Open monitoring with: bash scripts/monitoring-ui.sh"

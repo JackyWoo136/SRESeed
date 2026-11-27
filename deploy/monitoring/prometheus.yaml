@@ -1,0 +1,218 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+  namespace: sreseed-monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sreseed-prometheus
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "nodes/metrics", "nodes/proxy", "pods", "services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sreseed-prometheus
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sreseed-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: sreseed-monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: sreseed-monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    rule_files:
+      - /etc/prometheus/rules/*.yml
+    scrape_configs:
+      - job_name: prometheus
+        static_configs:
+          - targets: ["localhost:9090"]
+      - job_name: kube-state-metrics
+        static_configs:
+          - targets: ["kube-state-metrics.sreseed-monitoring.svc:8080"]
+      - job_name: kubernetes-apiserver
+        scheme: https
+        metrics_path: /metrics
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        static_configs:
+          - targets: ["kubernetes.default.svc:443"]
+      - job_name: kubernetes-cadvisor
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+      - job_name: sreseed-demo
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: ["sreseed-demo"]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: app
+  rules.yml: |
+    groups:
+      - name: sreseed.demo
+        rules:
+          - record: sreseed:http_requests:rate1m
+            expr: sum by (service, path, status) (rate(http_requests_total{path=~"/checkout|/pay"}[1m]))
+          - record: sreseed:http_error_ratio:rate1m
+            expr: |
+              (
+                sum by (service) (rate(http_requests_total{path=~"/checkout|/pay",status=~"5.."}[1m]))
+                or
+                sum by (service) (rate(http_requests_total{path=~"/checkout|/pay"}[1m])) * 0
+              )
+              /
+              clamp_min(sum by (service) (rate(http_requests_total{path=~"/checkout|/pay"}[1m])), 0.000000001)
+          - record: sreseed:http_request_duration:avg1m
+            expr: |
+              sum by (service) (rate(http_request_duration_seconds_sum{path=~"/checkout|/pay"}[1m]))
+              /
+              clamp_min(sum by (service) (rate(http_request_duration_seconds_count{path=~"/checkout|/pay"}[1m])), 0.000000001)
+          - record: sreseed:deployment_available:ratio
+            expr: |
+              kube_deployment_status_replicas_available{namespace="sreseed-demo"}
+              /
+              clamp_min(kube_deployment_spec_replicas{namespace="sreseed-demo"}, 1)
+          - record: sreseed:container_cpu:cores
+            expr: sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="sreseed-demo",container!="",container!="POD"}[1m]))
+          - record: sreseed:container_memory:working_set_bytes
+            expr: sum by (pod) (container_memory_working_set_bytes{namespace="sreseed-demo",container!="",container!="POD"})
+          - record: sreseed:pod_restarts:total
+            expr: sum by (pod) (kube_pod_container_status_restarts_total{namespace="sreseed-demo"})
+          - record: sreseed:pods:count
+            expr: sum by (phase) (kube_pod_status_phase{namespace="sreseed-demo"} == 1)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: sreseed-monitoring
+  labels:
+    app: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.16.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=6h
+            - --storage.tsdb.retention.size=512MB
+            - --web.listen-address=:9090
+          ports:
+            - name: http
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+            - name: config
+              mountPath: /etc/prometheus/rules/rules.yml
+              subPath: rules.yml
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: sreseed-monitoring
+  labels:
+    app: prometheus
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: http

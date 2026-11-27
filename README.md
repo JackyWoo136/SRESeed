@@ -267,7 +267,8 @@ bash scripts/kind-up.sh
 - 两个 ClusterIP Service；
 - 两个 PodDisruptionBudget；
 - 持续请求真实调用链的 `loadgen`；
-- 带 `sreseed.io/sandbox=true` 标签的隔离 Namespace。
+- 带 `sreseed.io/sandbox=true` 标签的隔离 Namespace；
+- Prometheus、kube-state-metrics 和 Grafana。`checkout` 与 `payment` 暴露 `/metrics`，Prometheus 同时采集 API Server、cAdvisor 和 kube-state-metrics，并把请求速率、错误比例、副本、CPU 与内存写入 recording rules。
 
 运行完整生命周期：
 
@@ -300,6 +301,19 @@ E2E verdict: pass
 Root cause: sreseed-demo/payment
 Package stage: production
 ```
+
+### 查看集群监控
+
+启动脚本部署完成后，把 Grafana 和 Prometheus 转发到本机：
+
+```bash
+bash scripts/monitoring-ui.sh
+```
+
+- Grafana：<http://127.0.0.1:3000>，打开后进入 `SRESeed / SRESeed 集群监控`。本地沙箱允许匿名查看；编辑账号是 `admin` / `sreseed`，只适用于这台机器，不能带到共享环境。
+- Prometheus：<http://127.0.0.1:9090>。请求速率大约需要一分钟采样后才出现，因为 recording rule 使用 `rate(...[1m])`。
+
+面板包含演示服务请求速率、5xx 比例、可用副本、容器 CPU、内存、Pod 重启和采集目标状态。监控组件运行在 `sreseed-monitoring`，该 Namespace 没有沙箱标签，故障注入不能修改它。
 
 清理集群：
 
@@ -580,12 +594,14 @@ examples/demo/
 └── experiment.yaml
 
 deploy/
-├── demo/shop.yaml      # checkout、payment与loadgen演示系统
-└── kind/cluster.yaml   # 1个control-plane和2个worker
+├── demo/shop.yaml                 # checkout、payment与loadgen演示系统
+├── kind/cluster.yaml              # 1个control-plane和2个worker
+└── monitoring/                    # Prometheus、kube-state-metrics与Grafana
 
 scripts/
 ├── kind-up.sh
-└── kind-down.sh
+├── kind-down.sh
+└── monitoring-ui.sh
 
 tests/
 ├── unit/
@@ -622,13 +638,13 @@ bash scripts/kind-up.sh
 SRESEED_RUN_E2E=1 uv run pytest tests/e2e/test_kind_cluster.py -v
 ```
 
-当前测试集包含25个离线测试和1个真实kind E2E测试，其中包含部分动作失败后的补偿恢复测试。覆盖率数字不作为当前亮点：普通覆盖率命令不会运行真实集群测试，Kubernetes Adapter的主要覆盖来自E2E。
+当前测试集包含28个离线测试和1个真实kind E2E测试，其中包含部分动作失败后的补偿恢复测试。覆盖率数字不作为当前亮点：普通覆盖率命令不会运行真实集群测试，Kubernetes Adapter的主要覆盖来自E2E。
 
 ## 下一步
 
 当前版本是完整端到端MVP，不是生产级自治运维平台。后续重点是：
 
-1. 接入Prometheus、Loki和OpenTelemetry，用真实时序、日志和Trace替代部分清单启发式；
+1. 让只读子 Agent 查询 Prometheus，并继续接入 Loki 和 OpenTelemetry；当前 Prometheus 只负责采集、记录和可视化；
 2. 使用独立ServiceAccount、NetworkPolicy和服务部署实现基础设施级权力隔离；
 3. 接入Chaos Mesh，扩展延迟、丢包、进程、节点和存储故障；
 4. 建立多场景隐藏回归集、缺陷Agent和司法层变异测试；
