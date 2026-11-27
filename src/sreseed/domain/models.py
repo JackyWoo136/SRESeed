@@ -78,6 +78,16 @@ class ToolMode(StrEnum):
     WRITE = "write"
 
 
+class InvestigationAction(StrEnum):
+    INSPECT_WORKLOADS = "inspect_workloads"
+    INSPECT_PODS = "inspect_pods"
+    INSPECT_SERVICES = "inspect_services"
+    INSPECT_EVENTS = "inspect_events"
+    INSPECT_LOGS = "inspect_logs"
+    INSPECT_METRICS = "inspect_metrics"
+    FINISH = "finish"
+
+
 class Verdict(StrEnum):
     PASS = "pass"
     FAIL = "fail"
@@ -260,6 +270,46 @@ class ToolGrant(StrictModel):
     resource_kinds: list[str] = Field(default_factory=list)
 
 
+class OperationsSOPStep(StrictModel):
+    """One ordered, read-only step in a service-specific operations SOP."""
+
+    step_id: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_.-]*$")
+    action: InvestigationAction
+    instruction: str = Field(min_length=1)
+    required_evidence: list[str] = Field(min_length=1)
+    stop_conditions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def step_is_observational(self) -> Self:
+        if self.action is InvestigationAction.FINISH:
+            raise ValueError("an SOP step must collect evidence rather than finish")
+        return self
+
+
+class OperationsSkill(StrictModel):
+    """Versioned SOP authored for exactly one service in an Agent Package."""
+
+    skill_id: str = Field(default_factory=lambda: _new_id("skill"))
+    service_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    profile_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    purpose: str = Field(min_length=1)
+    workload_refs: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    objectives: list[str] = Field(default_factory=list)
+    sop: list[OperationsSOPStep] = Field(min_length=1)
+    completion_criteria: list[str] = Field(min_length=1)
+    escalation_conditions: list[str] = Field(min_length=1)
+    safety_constraints: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def sop_step_ids_are_unique(self) -> Self:
+        step_ids = [step.step_id for step in self.sop]
+        if len(step_ids) != len(set(step_ids)):
+            raise ValueError("operations skill SOP step ids must be unique")
+        return self
+
+
 class AgentPackage(StrictModel):
     """Versioned specialization consumed by the shared child-agent runtime."""
 
@@ -276,6 +326,7 @@ class AgentPackage(StrictModel):
     tools: list[ToolGrant] = Field(default_factory=list)
     prompt_template: str = Field(min_length=1)
     skills: list[str] = Field(default_factory=list)
+    operations_skills: list[OperationsSkill] = Field(default_factory=list)
     regression_scenarios: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=_utc_now)
 
@@ -290,6 +341,23 @@ class AgentPackage(StrictModel):
             write_tools = [tool.name for tool in self.tools if tool.mode is ToolMode.WRITE]
             if write_tools:
                 raise ValueError("observe-only packages cannot contain write tools")
+        if self.operations_skills:
+            skill_services = [skill.service_id for skill in self.operations_skills]
+            if len(skill_services) != len(set(skill_services)):
+                raise ValueError(
+                    "an Agent Package cannot contain duplicate service operations skills"
+                )
+            if set(skill_services) != set(self.service_ids):
+                raise ValueError(
+                    "operations skills must contain exactly one SOP for every package service"
+                )
+            stale_skills = [
+                skill.skill_id
+                for skill in self.operations_skills
+                if skill.profile_fingerprint != self.profile_fingerprint
+            ]
+            if stale_skills:
+                raise ValueError("operations skills must use the package profile fingerprint")
         return self
 
 

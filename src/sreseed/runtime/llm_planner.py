@@ -53,6 +53,7 @@ class LLMInvestigationPlanner:
         package: AgentPackage,
         alert: Alert,
         observations: Sequence[Observation],
+        completed_steps: Sequence[InvestigationStep],
         iteration: int,
     ) -> InvestigationStep:
         allowed_namespaces = sorted(
@@ -64,6 +65,34 @@ class LLMInvestigationPlanner:
             "services": package.service_ids,
             "namespaces": allowed_namespaces,
             "tools": [grant.name for grant in package.tools],
+            "operations_skills": [
+                {
+                    "skill_id": skill.skill_id,
+                    "service_id": skill.service_id,
+                    "purpose": skill.purpose,
+                    "sop": [
+                        {
+                            "step_id": step.step_id,
+                            "action": step.action.value,
+                            "instruction": step.instruction,
+                            "required_evidence": step.required_evidence,
+                            "stop_conditions": step.stop_conditions,
+                        }
+                        for step in skill.sop
+                    ],
+                    "completion_criteria": skill.completion_criteria,
+                    "escalation_conditions": skill.escalation_conditions,
+                }
+                for skill in package.operations_skills
+            ],
+            "completed_steps": [
+                {
+                    "action": step.action.value,
+                    "service_id": step.service_id,
+                    "sop_step_id": step.sop_step_id,
+                }
+                for step in completed_steps
+            ],
             "observations": [
                 {
                     "id": item.observation_id,
@@ -80,10 +109,11 @@ class LLMInvestigationPlanner:
                 (
                     "system",
                     "You are a bounded, read-only SRE investigation planner. "
-                    "Choose exactly one allowed InvestigationAction. Use only listed "
-                    "namespaces and service ids. Prefer evidence that can disprove the "
-                    "leading diagnosis. Finish when evidence supports a bounded conclusion "
-                    "or when further allowed tools cannot resolve uncertainty.",
+                    "Choose exactly one allowed InvestigationAction. Follow the ordered "
+                    "service Operations Skill SOP and never skip its next unfinished step. "
+                    "Use only listed namespaces and service ids. Prefer evidence that can "
+                    "disprove the leading diagnosis. Finish only after the SOP baseline "
+                    "has evidence for workload health and service endpoints.",
                 ),
                 (
                     "human",

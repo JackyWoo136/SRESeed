@@ -181,8 +181,12 @@ class ConsoleService:
                     name=f"{package.domain} 子 Agent",
                     stage=package.stage.value,
                     status=package.trust_level.value,
-                    summary=f"{package.system_id} {package.version}",
+                    summary=(
+                        f"{package.system_id} {package.version} · "
+                        f"{len(package.operations_skills)} 份服务 SOP"
+                    ),
                     services=package.service_ids,
+                    operations_skill_count=len(package.operations_skills),
                     cluster_context=selected_context,
                 )
             )
@@ -691,11 +695,21 @@ class ConsoleService:
         return {"evaluation": evaluation.model_dump(mode="json")}
 
     def _dedicated_packages(self, context: str) -> list[AgentPackage]:
-        return [
-            package
-            for package in self._packages_for_context(context)
-            if package.stage is not PackageStage.RETIRED and len(package.service_ids) == 1
-        ]
+        selected: dict[str, AgentPackage] = {}
+        for package in self._packages_for_context(context):
+            if package.stage is PackageStage.RETIRED or len(package.service_ids) != 1:
+                continue
+            service_id = package.service_ids[0]
+            current = selected.get(service_id)
+            candidate_score = (bool(package.operations_skills), package.created_at)
+            current_score = (
+                (bool(current.operations_skills), current.created_at)
+                if current is not None
+                else None
+            )
+            if current_score is None or candidate_score >= current_score:
+                selected[service_id] = package
+        return sorted(selected.values(), key=lambda package: package.created_at)
 
     @staticmethod
     def _dedicated_domain(service_id: str, used_domains: set[str]) -> str:

@@ -20,7 +20,7 @@ SRESeed 希望验证以下假设：
 
 - 业务域和资源作用域；
 - 已验证知识与未确认假设；
-- 系统提示词和 Skill；
+- 每个服务独立的运维 Skill 与有序 SOP；
 - 工具白名单；
 - 资源作用域与信任等级；
 - 回归场景和版本信息。
@@ -298,7 +298,7 @@ uv run sreseed cluster e2e \
 这条命令会真实执行：
 
 1. 从 Kubernetes API 发现服务、工作负载、依赖、SLO和PDB；
-2. 生成并持久化候选 Agent Package；
+2. 为 Package 内每个服务生成独立运维 Skill 与有序只读 SOP，并持久化候选 Agent Package；
 3. 将 `payment` Deployment从2副本缩至0；
 4. 让只读 RCA 子 Agent 调查 Deployment和EndpointSlice；
 5. 使用隐藏场景真值进行独立确定性判分；
@@ -340,7 +340,7 @@ uv run sreseed console
 
 打开 <http://127.0.0.1:8787>。顶部集群选择器读取本机 kubeconfig context，后续发现、巡检和实验都会显式使用选中的 context。左侧是该集群的父 Agent、评测 Agent 和业务子 Agent；点击 Agent 后，右侧会以聊天记录形式展示其任务、巡检、故障调查和评测报告。页面只渲染确定性生成的自然语言报告，不把内部 JSON 直接展示给操作员。
 
-底部提供一键巡检、一键故障演练、创建子 Agent 和立即评测按钮。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。所有操作继续经过作用域、沙箱标签、确定性 Oracle 和人工晋级规则，Web 页面不会绕过治理边界。
+底部提供一键巡检、一键故障演练、创建子 Agent 和立即评测按钮。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。父 Agent 同时根据该服务的工作负载、依赖和 SLO 写入独立运维 Skill；子 Agent 的调查动作必须按 Skill 中的 SOP 顺序执行。所有操作继续经过作用域、沙箱标签、确定性 Oracle 和人工晋级规则，Web 页面不会绕过治理边界。
 
 清理集群：
 
@@ -444,7 +444,7 @@ flowchart TB
 
 1. `discover`：确定性解析 Kubernetes 清单；
 2. `knowledge`：生成清单支持的事实和明确的知识缺口；
-3. `package`：可选生成只读候选 Agent Package。
+3. `package`：为每个服务编译独立运维 Skill 和 SOP，再生成只读候选 Agent Package。
 
 只读RCA运行时是另一条有界LangGraph循环：
 
@@ -503,10 +503,10 @@ flowchart TB
 - Knowledge Claim 引用；
 - 只读工具授权；
 - 安全提示词；
-- Skill 和回归场景入口；
+- 每个服务一份独立 `OperationsSkill`，记录工作负载、依赖、SLO、有序 SOP、完成条件、升级条件和安全约束；
 - Profile 指纹与语义版本。
 
-候选 Observe Package 如果包含写工具，会在模型校验阶段直接失败。
+Package 如果缺少任一服务的 Skill、Skill 指向其他服务、绑定了过期 Profile，或候选 Observe Package 包含写工具，会在模型校验阶段直接失败。运行时会拒绝跳过 SOP 前置步骤，也会把实际完成的 SOP 步骤写入调查报告。
 
 ### Alert与InvestigationReport
 

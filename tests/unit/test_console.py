@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sreseed.console.app import create_app
 from sreseed.console.inspection import summarize_service
 from sreseed.console.models import TaskKind, TaskRequest
-from sreseed.console.narratives import inspection_narrative
+from sreseed.console.narratives import child_agent_narrative, inspection_narrative
 from sreseed.console.service import ConsoleError, ConsoleService
 from sreseed.domain import InspectionReport, Observation, ServiceHealth
 from sreseed.storage import SQLiteRegistry
@@ -75,3 +75,29 @@ def test_report_round_trip_and_service_summary(tmp_path: Path) -> None:
     messages = service.list_agent_messages("legislative")
     assert [message.sender for message in messages] == ["operator", "agent"]
     assert "任务没有执行成功" in messages[-1].body
+
+
+def test_child_agent_narrative_explains_service_sop() -> None:
+    narrative = child_agent_narrative(
+        {
+            "result": {
+                "package": {
+                    "domain": "payment",
+                    "service_ids": ["demo/payment"],
+                    "stage": "candidate",
+                    "operations_skills": [
+                        {
+                            "service_id": "demo/payment",
+                            "sop": [
+                                {"action": "inspect_workloads"},
+                                {"action": "inspect_services"},
+                            ],
+                        }
+                    ],
+                }
+            }
+        }
+    )
+
+    assert "payment 子 Agent 已创建" in narrative
+    assert "运维 SOP 为 工作负载 → 服务端点" in narrative

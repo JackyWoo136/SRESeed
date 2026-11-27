@@ -64,6 +64,7 @@ class AgentView(StrictModel):
     status: str
     summary: str
     services: list[str] = Field(default_factory=list)
+    operations_skill_count: int = Field(default=0, ge=0)
     cluster_context: str | None = None
 
 

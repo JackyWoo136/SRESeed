@@ -109,6 +109,10 @@ def investigation_narrative(report: InvestigationReport) -> str:
         sections.append(
             "处置建议: 先恢复受影响 Deployment 的批准副本数, 再确认就绪端点和上游服务指标已经恢复。"
         )
+    if report.operations_skill_ids:
+        sections.append(
+            f"SOP 执行: 已按服务专属运维 Skill 完成 {len(report.sop_steps_completed)} 个步骤。"
+        )
     if report.unknowns:
         sections.append("仍需确认:\n" + "\n".join(f"• {item}" for item in report.unknowns))
     if report.safety_violations:
@@ -197,11 +201,13 @@ def child_agent_narrative(task: dict[str, Any]) -> str:
     if len(packages) > 1:
         lines = [
             f"• {package.get('domain')} 子 Agent 只负责 "
-            f"{'、'.join(package.get('service_ids') or [])}"
+            f"{'、'.join(package.get('service_ids') or [])}; "
+            f"{_operations_skill_summary(package)}"
             for package in packages
         ]
         return (
-            f"已按微服务创建 {len(packages)} 个只读子 Agent。\n"
+            f"父 Agent 已按微服务创建 {len(packages)} 个只读子 Agent, "
+            "并为每个服务写入独立运维 Skill。\n"
             + "\n".join(lines)
             + "\n每个子 Agent 只能读取自己的服务。独立评测和人工批准前, 不能进入生产阶段或执行写操作。"
         )
@@ -214,5 +220,26 @@ def child_agent_narrative(task: dict[str, Any]) -> str:
     return (
         f"{domain} 子 Agent 已创建, 当前处于 {stage} 阶段。"
         f"它只负责 {service_text}。"
+        f"{_operations_skill_summary(package)}。"
         "在独立评测和人工批准前, 它不能进入生产阶段或执行写操作。"
     )
+
+
+def _operations_skill_summary(package: dict[str, Any]) -> str:
+    skills = list(package.get("operations_skills") or [])
+    if not skills:
+        return "尚未生成服务专属运维 SOP"
+    skill = skills[0]
+    steps = list(skill.get("sop") or [])
+    actions = {
+        "inspect_workloads": "工作负载",
+        "inspect_services": "服务端点",
+        "inspect_pods": "Pod 状态",
+        "inspect_events": "集群事件",
+        "inspect_metrics": "服务指标",
+        "inspect_logs": "应用日志",
+    }
+    sequence = " → ".join(
+        actions.get(str(step.get("action")), str(step.get("action"))) for step in steps
+    )
+    return f"运维 SOP 为 {sequence}"

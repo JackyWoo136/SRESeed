@@ -732,7 +732,9 @@
     function creatableServices() {
       const covered = new Set(
         state.agents
-          .filter((agent) => agent.role === "executive")
+          .filter((agent) =>
+            agent.role === "executive" && Number(agent.operations_skill_count) > 0
+          )
           .flatMap((agent) => agent.services || [])
       );
       return state.services.filter(
@@ -755,7 +757,7 @@
         button.disabled = !enabled;
         if (!enabled && !state.busy) {
           button.title = button.dataset.action === "child_agent"
-            ? "当前 Namespace 中的业务服务已经有子 Agent"
+            ? "当前 Namespace 中的业务服务已经有带运维 SOP 的子 Agent"
             : button.dataset.action === "drill"
               ? "创建子 Agent 后才能选择演练目标"
               : "请先在左侧选择适用的 Agent";

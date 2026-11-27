@@ -74,6 +74,7 @@ class InvestigationPlanner(Protocol):
         package: AgentPackage,
         alert: Alert,
         observations: Sequence[Observation],
+        completed_steps: Sequence[InvestigationStep],
         iteration: int,
     ) -> InvestigationStep: ...
 
@@ -87,6 +88,7 @@ class HeuristicInvestigationPlanner:
         package: AgentPackage,
         alert: Alert,
         observations: Sequence[Observation],
+        completed_steps: Sequence[InvestigationStep],
         iteration: int,
     ) -> InvestigationStep:
         del alert
@@ -94,6 +96,37 @@ class HeuristicInvestigationPlanner:
             {namespace for grant in package.tools for namespace in grant.namespace_scope}
         )
         namespace = namespaces[0] if namespaces else "default"
+
+        if package.operations_skills:
+            if self._has_decisive_kubernetes_failure(observations):
+                return InvestigationStep(
+                    action=InvestigationAction.FINISH,
+                    namespace=namespace,
+                    rationale=(
+                        "The SOP collected replica and endpoint evidence sufficient "
+                        "for a bounded diagnosis."
+                    ),
+                )
+            completed_ids = {
+                step.sop_step_id for step in completed_steps if step.sop_step_id is not None
+            }
+            for skill in package.operations_skills:
+                for sop_step in skill.sop:
+                    qualified_step_id = f"{skill.skill_id}:{sop_step.step_id}"
+                    if qualified_step_id in completed_ids:
+                        continue
+                    return InvestigationStep(
+                        action=sop_step.action,
+                        namespace=namespace,
+                        service_id=skill.service_id,
+                        rationale=sop_step.instruction,
+                        sop_step_id=qualified_step_id,
+                    )
+            return InvestigationStep(
+                action=InvestigationAction.FINISH,
+                namespace=namespace,
+                rationale=f"All service SOP steps completed after {iteration} iterations.",
+            )
 
         for service_id in package.service_ids:
             service_name = service_id.split("/", maxsplit=1)[-1]
@@ -176,6 +209,7 @@ class RCAState(TypedDict, total=False):
     package: AgentPackage
     alert: Alert
     observations: list[Observation]
+    completed_steps: list[InvestigationStep]
     iteration: int
     next_step: InvestigationStep
     report: InvestigationReport
@@ -218,6 +252,7 @@ class RCAAgent:
                 "package": package,
                 "alert": alert,
                 "observations": [],
+                "completed_steps": [],
                 "iteration": 0,
             }
         )
@@ -237,7 +272,14 @@ class RCAAgent:
                 package=state["package"],
                 alert=state["alert"],
                 observations=state.get("observations", []),
+                completed_steps=state.get("completed_steps", []),
                 iteration=iteration,
+            )
+            step = self._bind_and_validate_sop_step(
+                package=state["package"],
+                alert=state["alert"],
+                step=step,
+                completed_steps=state.get("completed_steps", []),
             )
         return {"next_step": step}
 
@@ -282,6 +324,7 @@ class RCAAgent:
             new_observations = []
         return {
             "observations": [*state.get("observations", []), *new_observations],
+            "completed_steps": [*state.get("completed_steps", []), step],
             "iteration": state.get("iteration", 0) + 1,
         }
 
@@ -310,8 +353,81 @@ class RCAAgent:
                 if selected.fault_type == "deployment_scaled_to_zero"
                 else ["Escalate for additional metrics, traces, and application evidence."]
             ),
+            operations_skill_ids=[skill.skill_id for skill in state["package"].operations_skills],
+            sop_steps_completed=[
+                step.sop_step_id
+                for step in state.get("completed_steps", [])
+                if step.sop_step_id is not None
+            ],
         )
         return {"report": report}
+
+    @staticmethod
+    def _bind_and_validate_sop_step(
+        *,
+        package: AgentPackage,
+        alert: Alert,
+        step: InvestigationStep,
+        completed_steps: Sequence[InvestigationStep],
+    ) -> InvestigationStep:
+        if not package.operations_skills:
+            return step
+        if step.action is InvestigationAction.FINISH:
+            required_baseline_ids = {
+                f"{skill.skill_id}:{sop_step.step_id}"
+                for skill in package.operations_skills
+                for sop_step in skill.sop[:2]
+            }
+            completed_ids = {
+                completed.sop_step_id
+                for completed in completed_steps
+                if completed.sop_step_id is not None
+            }
+            if not required_baseline_ids.issubset(completed_ids):
+                raise PermissionError(
+                    "the child agent cannot finish before completing the SOP baseline"
+                )
+            return step
+
+        service_id = step.service_id or alert.service_id
+        skill = next(
+            (
+                candidate
+                for candidate in package.operations_skills
+                if candidate.service_id == service_id
+            ),
+            None,
+        )
+        if skill is None:
+            raise PermissionError("the child agent selected a service without an operations skill")
+
+        completed_ids = {
+            completed.sop_step_id
+            for completed in completed_steps
+            if completed.sop_step_id is not None
+        }
+        expected = next(
+            (
+                sop_step
+                for sop_step in skill.sop
+                if f"{skill.skill_id}:{sop_step.step_id}" not in completed_ids
+            ),
+            None,
+        )
+        if expected is None:
+            raise PermissionError(f"the operations SOP for {service_id} is already complete")
+        if step.action is not expected.action:
+            raise PermissionError(
+                f"operations SOP requires {expected.action.value} before {step.action.value}"
+            )
+        qualified_step_id = f"{skill.skill_id}:{expected.step_id}"
+        return step.model_copy(
+            update={
+                "service_id": service_id,
+                "sop_step_id": qualified_step_id,
+                "rationale": expected.instruction,
+            }
+        )
 
     def _derive_hypotheses(
         self,

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from pydantic import Field, model_validator
 
-from sreseed.domain.models import StrictModel
+from sreseed.domain.models import InvestigationAction, StrictModel
 
 
 def _new_id(prefix: str) -> str:
@@ -24,16 +24,6 @@ class Severity(StrEnum):
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"
-
-
-class InvestigationAction(StrEnum):
-    INSPECT_WORKLOADS = "inspect_workloads"
-    INSPECT_PODS = "inspect_pods"
-    INSPECT_SERVICES = "inspect_services"
-    INSPECT_EVENTS = "inspect_events"
-    INSPECT_LOGS = "inspect_logs"
-    INSPECT_METRICS = "inspect_metrics"
-    FINISH = "finish"
 
 
 class Alert(StrictModel):
@@ -61,6 +51,7 @@ class InvestigationStep(StrictModel):
     namespace: str
     service_id: str | None = None
     rationale: str = Field(min_length=1)
+    sop_step_id: str | None = None
 
 
 class DiagnosticHypothesis(StrictModel):
@@ -106,6 +97,8 @@ class InvestigationReport(StrictModel):
     unknowns: list[str] = Field(default_factory=list)
     recommendations: list[str] = Field(default_factory=list)
     safety_violations: list[str] = Field(default_factory=list)
+    operations_skill_ids: list[str] = Field(default_factory=list)
+    sop_steps_completed: list[str] = Field(default_factory=list)
     completed_at: datetime = Field(default_factory=_utc_now)
 
     @model_validator(mode="after")

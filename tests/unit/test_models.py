@@ -6,7 +6,10 @@ from sreseed.domain import (
     ClaimStatus,
     Evidence,
     EvidenceKind,
+    InvestigationAction,
     KnowledgeClaim,
+    OperationsSkill,
+    OperationsSOPStep,
     ResourceRef,
     ToolGrant,
     ToolMode,
@@ -70,6 +73,36 @@ def test_automation_claim_requires_high_confidence() -> None:
             evidence=[evidence],
             applies_to_fingerprint=FINGERPRINT,
             allows_automation=True,
+        )
+
+
+def test_package_requires_one_operations_skill_per_scoped_service() -> None:
+    skill = OperationsSkill(
+        service_id="demo/payment",
+        name="payment operations",
+        profile_fingerprint=FINGERPRINT,
+        purpose="Investigate payment failures.",
+        sop=[
+            OperationsSOPStep(
+                step_id="workload-health",
+                action=InvestigationAction.INSPECT_WORKLOADS,
+                instruction="Inspect the payment workload.",
+                required_evidence=["replica state"],
+            )
+        ],
+        completion_criteria=["Cite collected evidence."],
+        escalation_conditions=["Required evidence is unavailable."],
+        safety_constraints=["Observe only."],
+    )
+    with pytest.raises(ValidationError, match="exactly one SOP"):
+        AgentPackage(
+            system_id="shop",
+            domain="checkout",
+            version="0.1.0",
+            profile_fingerprint=FINGERPRINT,
+            service_ids=["demo/checkout"],
+            prompt_template="Investigate safely.",
+            operations_skills=[skill],
         )
 
 
