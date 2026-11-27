@@ -25,6 +25,7 @@ class ExperimentPolicyConfig(StrictModel):
             "load.start",
             "load.stop",
             "chaos.clear",
+            "kubernetes.scale_deployment",
         }
     )
     max_ttl_seconds: int = Field(default=900, gt=0, le=86_400)

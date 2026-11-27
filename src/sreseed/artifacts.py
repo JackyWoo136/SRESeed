@@ -19,6 +19,14 @@ def _write_json(path: Path, payload: Any) -> None:
     temporary.replace(path)
 
 
+def write_json_artifact(path: Path, payload: Any) -> Path:
+    """Atomically write an arbitrary JSON-serializable artifact."""
+
+    resolved = path.expanduser().resolve()
+    _write_json(resolved, payload)
+    return resolved
+
+
 def write_onboarding_result(result: OnboardingResult, output_dir: Path) -> list[Path]:
     """Write versionable artifacts and return their paths."""
 

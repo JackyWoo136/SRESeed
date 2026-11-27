@@ -210,6 +210,40 @@ class ManifestProfileBuilder:
         manifest_paths: Iterable[Path],
     ) -> SystemProfile:
         documents = load_manifest_documents(manifest_paths)
+        return self._build_profile(
+            system_id=system_id,
+            environment=environment,
+            documents=documents,
+        )
+
+    def build_from_documents(
+        self,
+        *,
+        system_id: str,
+        environment: EnvironmentKind,
+        documents: Iterable[Manifest],
+        source: str,
+    ) -> SystemProfile:
+        """Build a profile from already sanitized Kubernetes API objects."""
+
+        loaded: list[LoadedManifest] = []
+        for document in documents:
+            loaded.extend(_flatten_document(document, source))
+        if not loaded:
+            raise DiscoveryError("at least one Kubernetes object is required")
+        return self._build_profile(
+            system_id=system_id,
+            environment=environment,
+            documents=loaded,
+        )
+
+    def _build_profile(
+        self,
+        *,
+        system_id: str,
+        environment: EnvironmentKind,
+        documents: list[LoadedManifest],
+    ) -> SystemProfile:
         resources = [_resource_ref(item.body) for item in documents]
         source_files = sorted({item.source for item in documents})
 

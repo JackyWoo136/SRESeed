@@ -24,6 +24,7 @@ classifiers = [
   "Topic :: System :: Systems Administration",
 ]
 dependencies = [
+  "kubernetes>=34,<40",
   "langgraph>=1.0,<2.0",
   "pydantic>=2.10,<3.0",
   "pyyaml>=6.0,<7.0",
@@ -31,8 +32,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-kubernetes = [
-  "kubernetes>=32,<40",
+llm = [
+  "langchain-openai>=1.0,<2.0",
+]
+server = [
+  "fastapi>=0.120,<1.0",
+  "uvicorn>=0.38,<1.0",
 ]
 
 [dependency-groups]
@@ -53,6 +58,9 @@ packages = ["src/sreseed"]
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers"
 testpaths = ["tests"]
+markers = [
+  "e2e: requires a live kind-sreseed cluster and SRESEED_RUN_E2E=1",
+]
 
 [tool.coverage.run]
 branch = true

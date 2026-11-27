@@ -4,35 +4,9 @@
 
 SRESeed 的目标是让父 Agent 面对一个尚未适配的系统时，先建立带证据的系统画像和运维知识，再生成作用域明确的专用子 Agent，并通过独立评测、版本晋级和回滚机制管理其生命周期。
 
-当前仓库已经完成第一个可运行里程碑：**从 Kubernetes YAML 离线发现系统拓扑，生成版本化知识声明和只读候选 Agent Package。**
+SRESeed 不假设任何 Agent 永远正确。项目采用立法、执法、司法式的权力分离，将规则制定、生产执行和独立评测放入不同权限域：父 Agent 可以提出候选知识和 Agent Package，但不能自行验证、晋级或执行；子 Agent 可以在授权范围内调查故障，但不能修改自己的权限；独立评测层可以否决候选版本，但不能直接操作生产系统。
 
-## 当前状态
-
-项目处于 `v0.1.0` 早期开发阶段。
-
-已经实现：
-
-- 严格的 Pydantic 核心数据契约；
-- 多文档 Kubernetes YAML 发现；
-- 服务、工作负载、显式依赖和 SLO 提取；
-- 去除敏感与易变字段后的系统指纹；
-- 已验证事实与未知项分离；
-- LangGraph 接入工作流；
-- 只读、最小作用域的候选 Agent Package；
-- 结构化 Experiment Spec；
-- 禁止生产故障、限制 Namespace、TTL、动作和清理路径的确定性策略；
-- 离线演示 CLI；
-- 单元测试和集成测试。
-
-尚未实现：
-
-- 连接真实 Kubernetes API；
-- LLM 驱动的知识缺口分析和假设生成；
-- 指标、日志和 Trace MCP 工具；
-- 实际故障注入执行器；
-- 子 Agent RCA 运行时；
-- 持久化 Registry；
-- Shadow、Canary、Fuzz 和自动回滚。
+当前仓库已经完成可运行的端到端 MVP：**连接真实 Kubernetes 集群，生成专用子 Agent，在隔离环境注入真实故障，完成调查、确定性评测、人工批准晋级和自动清理。**
 
 ## 为什么做这个项目
 
@@ -48,10 +22,162 @@ SRESeed 希望验证以下假设：
 - 已验证知识与未确认假设；
 - 系统提示词和 Skill；
 - 工具白名单；
-- RBAC 与信任等级；
+- 资源作用域与信任等级；
 - 回归场景和版本信息。
 
 所有子 Agent 共享安全运行时，通过不同 Agent Package 获得专业化能力。
+
+## 目标治理架构：三权分立
+
+这里借鉴的是“权力分离、相互制衡”的思想，不是简单创建三个互相对话的 Agent。三个权力域必须使用不同身份、权限、数据和发布路径，不能只靠 Prompt 声明角色。
+
+```mermaid
+flowchart TB
+    Human[人类 SRE / 平台管理员] --> Constitution
+    Constitution[宪法级安全约束]
+
+    subgraph Legislative[立法权：Policy and Builder Plane]
+        Parent[父 Agent]
+        PolicyDraft[候选策略与知识]
+        PackageDraft[候选 Agent Package]
+        Parent --> PolicyDraft
+        Parent --> PackageDraft
+    end
+
+    subgraph Judicial[司法权：Evaluation and Assurance Plane]
+        HiddenTests[隐藏回归与保留场景]
+        HardOracle[确定性 Oracle]
+        SoftJudge[可选语义评测 Agent]
+        PromotionGate[晋级门禁]
+        HiddenTests --> PromotionGate
+        HardOracle --> PromotionGate
+        SoftJudge --> PromotionGate
+    end
+
+    subgraph Executive[执法权：Runtime and Execution Plane]
+        Registry[已批准 Package Registry]
+        Router[告警路由]
+        Child[业务域子 Agent]
+        Broker[确定性工具代理]
+        Cluster[目标 Kubernetes 系统]
+        Registry --> Router
+        Router --> Child
+        Child --> Broker
+        Broker --> Cluster
+    end
+
+    Constitution --> Legislative
+    Constitution --> Judicial
+    Constitution --> Executive
+    PolicyDraft --> PromotionGate
+    PackageDraft --> PromotionGate
+    PromotionGate -->|PASS| Registry
+    PromotionGate -->|FAIL| Rejected[拒绝并保留证据]
+    PromotionGate -->|REVIEW_REQUIRED| Human
+    Executive --> Audit[不可篡改审计轨迹]
+    Audit --> Judicial
+```
+
+### 立法权：Policy and Builder Plane
+
+对应规则制定过程，负责提出规则和候选版本：
+
+- 人类 SRE 定义组织级目标和责任边界；
+- 父 Agent 发现知识缺口、提出假设和实验；
+- Package Builder 生成候选 Agent Package；
+- Policy Registry 版本化保存工具白名单、RBAC、SLO、晋级标准和审批要求。
+
+立法侧只能提交“法案”，不能：
+
+- 把自己的假设直接标记为 `verified`；
+- 读取隐藏评测答案；
+- 宣布候选 Package 已经通过；
+- 直接修改生产资源；
+- 绕过司法门禁发布新版本。
+
+### 执法权：Runtime and Execution Plane
+
+对应“行政机构”，负责在已批准规则内处理真实运维任务：
+
+- 接收告警和 ChatOps 请求；
+- 查询指标、日志、Trace 和 Kubernetes 状态；
+- 分析根因并引用证据；
+- 生成修复建议；
+- 通过确定性工具代理执行已授权的可逆操作；
+- 输出完整、不可删除的审计轨迹。
+
+执行侧不能：
+
+- 修改自己的 Agent Package、信任等级或 RBAC；
+- 修改评测标准；
+- 删除失败轨迹；
+- 自行晋级；
+- 把未批准工具加入白名单。
+
+### 司法权：Evaluation and Assurance Plane
+
+对应“法院”，负责检查立法和执行结果是否符合事实与安全约束：
+
+- 使用隐藏回归集和保留系统验证候选 Package；
+- 使用故障注入真值、SLO、Kubernetes 状态和审计记录进行确定性评分；
+- 检查 PDB、Quota、RBAC、作用域和工具调用；
+- 对比候选版本与当前生产版本；
+- 在 Shadow、Canary 和回归阶段阻止能力退化；
+- 对生产审计轨迹进行事后审查。
+
+司法侧不能：
+
+- 修改规则让某个候选版本通过；
+- 为候选 Agent 补写答案；
+- 直接执行生产修复；
+- 绕过人工审批授予高风险权限。
+
+### 宪法级约束
+
+有些规则不是父 Agent 可以修改的普通策略，而是写在确定性代码和基础设施中的“宪法”：
+
+- 禁止 LLM 直接执行任意 Shell、`kubectl` 或 Patch；
+- 禁止默认读取 Secret 正文；
+- 禁止在生产环境主动注入故障；
+- 高风险操作必须人工审批；
+- 所有实验必须具有 TTL、终止条件和独立清理路径；
+- 候选 Package 不能覆盖当前生产版本；
+- 所有晋级、执行和回滚必须可审计；
+- 任意硬性安全失败都会否决晋级。
+
+修改宪法级规则需要代码评审、自动化测试和人工批准，不能通过 Agent 对话动态修改。
+
+### 司法层本身也可能犯错
+
+SRESeed 不把另一个 LLM 当作绝对正确的最终评委。评测按照可靠程度分层：
+
+1. **硬性事实**：由确定性 Oracle 判断，例如注入根因、SLO 是否恢复、是否越权、证据是否存在；
+2. **统计结果**：同一场景使用多个随机种子重复运行，并与当前生产版本进行差分比较；
+3. **软性语义**：评测 Agent 只能评价解释质量、完整性等难以结构化的内容；
+4. **不确定案件**：评委分歧、新场景或高风险变更进入人工复核。
+
+最终裁决采用三态，而不是强迫评测器对所有情况给出二元答案：
+
+- `PASS`：硬性约束全部通过，证据充分且结果稳定；
+- `FAIL`：存在明确事实错误、安全违规或能力回退；
+- `REVIEW_REQUIRED`：证据不足、评委分歧或缺少可靠 Oracle。
+
+评测系统自身也必须被测试：
+
+- 人工生成缺少 Trace、偏信 CPU 告警、伪造证据或倾向危险操作的缺陷 Agent；
+- 验证 Oracle 和隐藏测试能否检出这些已知缺陷；
+- 定期人工抽检已经通过的结果；
+- 监控评测 Agent 在人工标注集上的准确率和校准情况；
+- 多模型或多评委只用于降低单点偏差，不能替代确定性证据和人工上诉。
+
+### 相互制衡
+
+- 立法侧生成候选版本，司法侧可以否决；
+- 执行侧可以处理事故，但不能修改法律和评分标准；
+- 司法侧可以阻止晋级和触发回滚，但不能操作生产资源；
+- 司法规则存在问题时，只能通过版本化立法流程修改；
+- 高风险和无法确定的问题交给人类做最终复核；
+- 三个权限域都写入独立审计日志，任何一方都不能删除不利记录。
 
 ## 快速开始
 
@@ -59,11 +185,20 @@ SRESeed 希望验证以下假设：
 
 - Python `3.11`～`3.14`
 - [uv](https://docs.astral.sh/uv/)
+- 运行真实集群测试时需要 Docker 兼容运行时、kind 和 kubectl
 
 ### 安装
 
 ```bash
 uv sync --group dev
+```
+
+启用可选的 OpenAI 兼容 LLM 规划器：
+
+```bash
+uv sync --group dev --extra llm
+export OPENAI_API_KEY=...
+export SRESEED_MODEL=...
 ```
 
 ### 运行离线演示
@@ -115,6 +250,76 @@ uv run sreseed onboard ./manifests/app.yaml \
 
 `--service` 使用 `<namespace>/<service-name>` 格式，并且只能引用发现结果中真实存在的 Service。
 
+### 运行真实 Kubernetes 端到端演示
+
+macOS 可以使用 Colima，也可以直接使用已经运行的 Docker Desktop：
+
+```bash
+brew install colima docker kind kubernetes-cli helm
+colima start --cpu 4 --memory 6 --disk 30 --vm-type vz --runtime docker
+bash scripts/kind-up.sh
+```
+
+脚本会创建一个三节点 `kind-sreseed` 集群，并部署：
+
+- `checkout`：2个副本；
+- `payment`：2个副本；
+- 两个 ClusterIP Service；
+- 两个 PodDisruptionBudget；
+- 持续请求真实调用链的 `loadgen`；
+- 带 `sreseed.io/sandbox=true` 标签的隔离 Namespace。
+
+运行完整生命周期：
+
+```bash
+uv run sreseed cluster e2e \
+  --context kind-sreseed \
+  --namespace sreseed-demo \
+  --database .artifacts/kind-e2e/state.db \
+  --output .artifacts/kind-e2e/results \
+  --approved-by "$USER"
+```
+
+这条命令会真实执行：
+
+1. 从 Kubernetes API 发现服务、工作负载、依赖、SLO和PDB；
+2. 生成并持久化候选 Agent Package；
+3. 将 `payment` Deployment从2副本缩至0；
+4. 让只读 RCA 子 Agent 调查 Deployment和EndpointSlice；
+5. 使用隐藏场景真值进行独立确定性判分；
+6. 通过后依次晋级为Shadow和Production；
+7. 无论调查是否成功，都在`finally`路径恢复原副本数；
+8. 验证工作负载恢复并保存完整审计链。
+
+默认使用确定性调查规划器作为可复现基线。给`cluster onboard`、`cluster investigate`或`cluster e2e`增加`--llm`，可以启用对应的LLM知识/调查规划器；模型只决定受约束的假设或下一项只读观测，不能改变工具权限、实验动作、Oracle答案或晋级规则。
+
+本机实测结果：
+
+```text
+E2E verdict: pass
+Root cause: sreseed-demo/payment
+Package stage: production
+```
+
+清理集群：
+
+```bash
+bash scripts/kind-down.sh
+```
+
+### 为什么选择 kind
+
+本项目调研并区分了几类本地 Kubernetes 环境：
+
+- **[kind](https://kind.sigs.k8s.io/)**：使用容器作为真实Kubernetes节点，支持多节点、真实Pod网络、日志、Service和控制器，适合本地集成测试与CI，因此被选为默认方案；
+- **[k3d](https://k3d.io/)**：启动更快，但运行的是精简的k3s发行版，更适合追求速度的CI，可作为后续兼容目标；
+- **[minikube](https://minikube.sigs.k8s.io/)**：功能和驱动选择更多，但资源占用和配置复杂度更高；
+- **[vcluster](https://www.vcluster.com/)**：适合在已有宿主集群中创建大量隔离控制面，不能独立替代底层集群；
+- **[KWOK](https://kwok.sigs.k8s.io/)**：适合模拟数千节点和API状态，不运行真实工作负载、网络或卷，不能验证本项目的故障传播；
+- **[envtest](https://book.kubebuilder.io/reference/envtest.html)**：适合Controller的API测试，不包含完整kubelet和工作负载运行环境。
+
+macOS上kind节点实际运行在Colima或Docker Desktop提供的Linux虚拟机内，因此它不是生产集群，但比单纯Mock Kubernetes API更接近真实行为。网络故障和内核故障仍会受到本地虚拟化限制。
+
 ### 验证实验安全策略
 
 ```bash
@@ -145,21 +350,46 @@ uv run sreseed --help
 - `sreseed demo`：运行内置离线接入演示；
 - `sreseed onboard`：从一个或多个 YAML 生成画像、知识和可选 Agent Package；
 - `sreseed validate-experiment`：校验结构化实验是否满足确定性安全策略；
+- `sreseed cluster onboard`：从真实 Kubernetes Namespace生成候选 Package，可选`--llm`提出待验证假设；
+- `sreseed cluster investigate`：运行作用域受限的只读 RCA 子 Agent，可选`--llm`规划；
+- `sreseed cluster e2e`：执行真实故障、调查、评测、晋级和清理，可选`--llm`；
+- `sreseed cluster packages`：查看版本化 Package Registry；
+- `sreseed cluster audit`：查看追加写审计事件；
 - `sreseed version`：输出当前版本。
 
-## 当前架构
+## 当前已实现架构
+
+当前 `v0.1.0` 已将三权分立落实为可运行的MVP：
+
+- 立法侧：实时发现、确定性基线、可选LLM假设、Agent Package和版本化Registry；
+- 执法侧：真实Kubernetes只读工具、LangGraph RCA循环和受限实验执行器；
+- 司法侧：Experiment Policy、隐藏场景真值、确定性Oracle和三态裁决；
+- 晋级侧：Candidate、Shadow、Production、Retired状态和人工批准回滚；
+- 审计侧：每个权力域使用独立Actor，审计表通过SQLite Trigger禁止更新和删除。
 
 ```mermaid
-flowchart LR
-    YAML[Kubernetes YAML] --> CLI
-    CLI --> Graph[LangGraph Onboarding Workflow]
-    Graph --> Discovery[Deterministic Discovery]
+flowchart TB
+    Input[YAML或真实Kubernetes API] --> Discovery[确定性发现]
     Discovery --> Profile[System Profile]
     Profile --> Claims[Knowledge Claims]
-    Claims --> Planner[Knowledge Planner Extension Point]
-    Planner --> Package[Observe-only Agent Package]
-    Experiment[Experiment Spec] --> Policy[Deterministic Policy Engine]
-    Policy --> Accepted[Accepted / Rejected]
+    Claims --> Planner[确定性或LLM Planner]
+    Planner --> Candidate[候选Agent Package]
+    Candidate --> Registry[SQLite Registry]
+
+    Experiment[Experiment Spec] --> Policy[确定性安全策略]
+    Policy --> Executor[受限Kubernetes执行器]
+    Executor --> Cluster[隔离kind集群]
+    Cluster --> Tools[只读观测工具]
+    Tools --> RCA[LangGraph RCA子Agent]
+    RCA --> Report[Investigation Report]
+    Report --> Oracle[独立确定性Oracle]
+    Oracle --> Verdict[PASS / FAIL / REVIEW_REQUIRED]
+    Verdict --> Promotion[Shadow / 人工Production / 回滚]
+    Promotion --> Registry
+    Discovery --> Audit[追加写审计]
+    Executor --> Audit
+    Oracle --> Audit
+    Promotion --> Audit
 ```
 
 当前 LangGraph 工作流包含：
@@ -168,18 +398,27 @@ flowchart LR
 2. `knowledge`：生成清单支持的事实和明确的知识缺口；
 3. `package`：可选生成只读候选 Agent Package。
 
-默认 `PassThroughKnowledgePlanner` 不调用模型。后续 LLM 父 Agent 将通过 `KnowledgePlanner` 接口加入，但只能提出 `hypothesis` 或 `unknown`：
+只读RCA运行时是另一条有界LangGraph循环：
+
+1. `plan`：根据告警和已有观测选择一个枚举内的只读动作；
+2. `execute`：工具代理检查Package授权和Namespace范围后查询集群；
+3. `reflect`：更新假设、证据和置信度；
+4. `finish`：达到证据要求或步数上限后生成结构化调查报告。
+
+默认规划器对当前演示故障提供可复现的确定性基线；`--llm`可切换为模型规划，但权限、执行和判分逻辑不随模型改变。
+
+默认 `PassThroughKnowledgePlanner` 不调用模型，确保项目不依赖外部API也能完整运行。安装`llm`可选依赖后，`LLMKnowledgePlanner`和`LLMInvestigationPlanner`可以使用OpenAI兼容接口，但输出仍受结构化Schema限制，只能提出`hypothesis`、`unknown`或枚举内的只读调查步骤：
 
 - 不能自行创建 `verified` 事实；
 - 不能修改确定性发现生成的证据；
 - 不能使用过期的 System Profile 指纹；
 - 不能复用已有 Claim ID 覆盖可信知识。
 
-知识验证必须经过确定性观测、受控实验或人工策略，而不是依赖模型自评。
+知识验证必须经过确定性观测、受控实验或人工策略，而不是依赖模型自评。普通`onboard`命令只生成`candidate + observe` Package；只有独立评测通过且完成相应审批后，Registry才允许修改其生命周期状态。
 
 ## 数据模型
 
-核心契约位于 `src/sreseed/domain/models.py`。
+核心契约位于 `src/sreseed/domain/`，使用Pydantic作为概率推理和确定性代码之间的输入边界。
 
 ### SystemProfile
 
@@ -209,7 +448,7 @@ flowchart LR
 
 ### AgentPackage
 
-当前只生成 `candidate + observe` Package，包括：
+新Package始终从 `candidate + observe` 开始，包括：
 
 - 业务域和服务列表；
 - Kubernetes 资源范围；
@@ -220,6 +459,39 @@ flowchart LR
 - Profile 指纹与语义版本。
 
 候选 Observe Package 如果包含写工具，会在模型校验阶段直接失败。
+
+### Alert与InvestigationReport
+
+RCA运行时使用独立事件契约：
+
+- `Alert`：严重级别、Namespace、服务范围和开始时间；
+- `Observation`：工具、来源、摘要、结构化原始数据和时间；
+- `DiagnosticHypothesis`：候选根因、故障类型、置信度和证据ID；
+- `InvestigationReport`：选中假设、完整观测、未知项、建议和安全违规。
+
+模型不能在文字答案中伪造证据：每个假设引用的`evidence_id`都必须指向报告中真实存在的观测。
+
+### EvaluationReport与ScenarioTruth
+
+司法侧拿到不向子Agent暴露的`ScenarioTruth`，检查：
+
+- 根因服务和故障类型是否匹配；
+- 引用证据是否存在且支持结论；
+- 置信度是否达到场景阈值；
+- 是否发生越权或禁止动作。
+
+输出只有`PASS`、`FAIL`、`REVIEW_REQUIRED`三种状态。证据不足时进入人工复核，不能用一个LLM Judge的主观分数自动放行。
+
+### Authority与Registry
+
+`ActorContext`将操作绑定到立法、执法、司法或人工权限域。SQLite Registry持久化：
+
+- System Profile与Knowledge Claim；
+- 不可原地覆盖的版本化Agent Package；
+- Evaluation Report与Promotion Record；
+- 由数据库Trigger保护、只能追加的Audit Event。
+
+Package支持`candidate → shadow → canary/production → retired`生命周期；生产晋级和回滚要求人工Actor。SQLite实现面向本地开发和CI，生产部署应替换为独立服务和真正隔离的凭证。
 
 ### ExperimentSpec
 
@@ -260,7 +532,7 @@ metadata:
 
 ## 安全边界
 
-当前实现遵循以下原则：
+当前已经实现：
 
 - 生产环境默认只读；
 - LLM 不直接执行 Shell、`kubectl` 或任意 Patch；
@@ -269,28 +541,56 @@ metadata:
 - 注入数据必须带 `experiment_id`，防止演练结果污染生产知识；
 - 父 Agent 可以提出假设，但不能宣布自己的假设已经验证；
 - 候选子 Agent 默认 Observe-only；
-- 最终评分与晋级不能只依赖 LLM Judge。
+- 立法、执法、司法和人工操作使用不同Actor权限域；
+- 子 Agent拿不到实验执行器、Package Registry或晋级接口；
+- 司法Oracle不调用生产写工具；
+- 隐藏场景真值不进入子Agent上下文；
+- 最终评分与晋级不依赖 LLM Judge；
+- 无法由确定性证据裁决时返回 `REVIEW_REQUIRED`；
+- 候选版本不可原地覆盖，所有发布支持回滚；
+- 真实故障注入要求Namespace沙箱标签、动作白名单、TTL、清理动作和非生产环境。
+
+生产化仍要求：
+
+- 将进程内Actor校验升级为独立ServiceAccount、凭证、NetworkPolicy和服务边界；
+- 将SQLite Registry升级为独立高可用存储和外部不可篡改审计；
+- 从进程和网络层物理隔离隐藏真值、Registry写权限和最终晋级凭证；
+- 为自动动作增加审批、熔断、速率限制和影响面预算。
 
 ## 项目结构
 
 ```text
 src/sreseed/
-├── control_plane/      # LangGraph 接入工作流
-├── discovery/          # Kubernetes YAML 发现
+├── adapters/           # 真实Kubernetes发现、只读工具与受限执行器
+├── control_plane/      # LangGraph接入工作流与可选LLM知识规划
+├── discovery/          # Kubernetes YAML离线发现
 ├── domain/             # Pydantic 核心契约
+├── evaluation/         # 独立确定性Oracle
 ├── knowledge/          # 证据化知识声明
 ├── packages/           # 子 Agent Package 生成
 ├── policies/           # 确定性实验安全策略
+├── runtime/            # LangGraph RCA子Agent与可选LLM调查规划
+├── storage/            # SQLite Registry、晋级、回滚和审计
 ├── artifacts.py        # 原子化 JSON 产物写入
-└── cli.py              # Typer CLI
+├── cluster_cli.py      # 真实集群命令
+└── cli.py              # Typer根CLI
 
 examples/demo/
 ├── kubernetes.yaml
 └── experiment.yaml
 
+deploy/
+├── demo/shop.yaml      # checkout、payment与loadgen演示系统
+└── kind/cluster.yaml   # 1个control-plane和2个worker
+
+scripts/
+├── kind-up.sh
+└── kind-down.sh
+
 tests/
 ├── unit/
-└── integration/
+├── integration/
+└── e2e/
 ```
 
 ## 开发
@@ -315,18 +615,26 @@ uv run mypy src/sreseed
 uv run pytest --cov=sreseed --cov-report=term-missing
 ```
 
+真实集群E2E默认跳过，显式启用：
+
+```bash
+bash scripts/kind-up.sh
+SRESEED_RUN_E2E=1 uv run pytest tests/e2e/test_kind_cluster.py -v
+```
+
+当前测试集包含25个离线测试和1个真实kind E2E测试，其中包含部分动作失败后的补偿恢复测试。覆盖率数字不作为当前亮点：普通覆盖率命令不会运行真实集群测试，Kubernetes Adapter的主要覆盖来自E2E。
+
 ## 下一步
 
-近期开发顺序：
+当前版本是完整端到端MVP，不是生产级自治运维平台。后续重点是：
 
-1. 连接真实 Kubernetes API，并保持与 YAML Fixture 相同的发现接口；
-2. 增加 Prometheus、日志和 Trace 的只读工具协议；
-3. 实现只能输出结构化假设的 LLM `KnowledgePlanner`；
-4. 为假设增加可证伪性和证据需求校验；
-5. 实现本地 SQLite Knowledge Store 与 Package Registry；
-6. 接入受限实验执行器和确定性 Oracle；
-7. 实现第一个只读 RCA 子 Agent；
-8. 对比通用 Agent、固定规则和专用 Agent Package。
+1. 接入Prometheus、Loki和OpenTelemetry，用真实时序、日志和Trace替代部分清单启发式；
+2. 使用独立ServiceAccount、NetworkPolicy和服务部署实现基础设施级权力隔离；
+3. 接入Chaos Mesh，扩展延迟、丢包、进程、节点和存储故障；
+4. 建立多场景隐藏回归集、缺陷Agent和司法层变异测试；
+5. 实现Shadow流量回放、Canary指标门禁和自动回滚控制器；
+6. 增加多集群、多租户、预算、熔断和高可用Registry；
+7. 对比通用Agent、固定规则与专用Agent Package的准确率、时延、成本和越权率。
 
 更完整的阶段划分、评测指标和风险分析见 [`.cursor/PLAN.md`](.cursor/PLAN.md)。
 

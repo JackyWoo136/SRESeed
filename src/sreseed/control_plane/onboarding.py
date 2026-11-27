@@ -70,6 +70,33 @@ class KnowledgePlanningError(ValueError):
     """Raised when a probabilistic planner crosses the evidence trust boundary."""
 
 
+def validate_knowledge_proposals(
+    profile: SystemProfile,
+    baseline: Sequence[KnowledgeClaim],
+    proposals: Sequence[KnowledgeClaim],
+) -> None:
+    """Keep model proposals on the untrusted side of the knowledge boundary."""
+
+    trusted_statuses = {
+        ClaimStatus.VERIFIED,
+        ClaimStatus.POLICY,
+        ClaimStatus.EXPERIMENT_OBSERVATION,
+    }
+    known_ids = {claim.claim_id for claim in baseline}
+    for proposal in proposals:
+        if proposal.claim_id in known_ids:
+            raise KnowledgePlanningError(f"planner reused existing claim id {proposal.claim_id}")
+        if proposal.system_id != profile.system_id:
+            raise KnowledgePlanningError("planner proposal targets a different system")
+        if proposal.applies_to_fingerprint != profile.fingerprint:
+            raise KnowledgePlanningError("planner proposal uses a stale profile fingerprint")
+        if proposal.status in trusted_statuses:
+            raise KnowledgePlanningError(
+                "planner proposals may only be hypotheses or unknowns; "
+                "verification belongs to deterministic evidence workflows"
+            )
+
+
 class OnboardingState(TypedDict, total=False):
     request: OnboardingRequest
     profile: SystemProfile
@@ -125,36 +152,9 @@ class OnboardingWorkflow:
             profile=profile,
             baseline_claims=baseline,
         )
-        self._validate_proposals(profile, baseline, proposals)
+        validate_knowledge_proposals(profile, baseline, proposals)
         claims = [*baseline, *proposals]
         return {"claims": claims}
-
-    def _validate_proposals(
-        self,
-        profile: SystemProfile,
-        baseline: Sequence[KnowledgeClaim],
-        proposals: Sequence[KnowledgeClaim],
-    ) -> None:
-        trusted_statuses = {
-            ClaimStatus.VERIFIED,
-            ClaimStatus.POLICY,
-            ClaimStatus.EXPERIMENT_OBSERVATION,
-        }
-        known_ids = {claim.claim_id for claim in baseline}
-        for proposal in proposals:
-            if proposal.claim_id in known_ids:
-                raise KnowledgePlanningError(
-                    f"planner reused existing claim id {proposal.claim_id}"
-                )
-            if proposal.system_id != profile.system_id:
-                raise KnowledgePlanningError("planner proposal targets a different system")
-            if proposal.applies_to_fingerprint != profile.fingerprint:
-                raise KnowledgePlanningError("planner proposal uses a stale profile fingerprint")
-            if proposal.status in trusted_statuses:
-                raise KnowledgePlanningError(
-                    "planner proposals may only be hypotheses or unknowns; "
-                    "verification belongs to deterministic evidence workflows"
-                )
 
     def _route_after_knowledge(self, state: OnboardingState) -> Literal["package", "finish"]:
         request = state["request"]

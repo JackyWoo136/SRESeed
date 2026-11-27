@@ -11,7 +11,13 @@ from pydantic import ValidationError
 
 from sreseed import __version__
 from sreseed.artifacts import write_onboarding_result
-from sreseed.control_plane import OnboardingRequest, OnboardingWorkflow
+from sreseed.cluster_cli import app as cluster_app
+from sreseed.control_plane import (
+    KnowledgePlanner,
+    LLMKnowledgePlanner,
+    OnboardingRequest,
+    OnboardingWorkflow,
+)
 from sreseed.discovery import DiscoveryError
 from sreseed.domain import EnvironmentKind, ExperimentSpec
 from sreseed.packages import PackageBuildError
@@ -22,11 +28,16 @@ app = typer.Typer(
     help="Evidence-driven onboarding and lifecycle controls for SRE agents.",
     no_args_is_help=True,
 )
+app.add_typer(cluster_app, name="cluster")
 
 
-def _run_onboarding(request: OnboardingRequest, output: Path) -> None:
+def _run_onboarding(
+    request: OnboardingRequest,
+    output: Path,
+    knowledge_planner: KnowledgePlanner | None = None,
+) -> None:
     try:
-        result = OnboardingWorkflow().run(request)
+        result = OnboardingWorkflow(knowledge_planner=knowledge_planner).run(request)
         written = write_onboarding_result(result, output)
     except (DiscoveryError, PackageBuildError, ValidationError, ValueError) as exc:
         typer.secho(f"Onboarding failed: {exc}", fg=typer.colors.RED, err=True)
@@ -85,6 +96,13 @@ def onboard(
         str,
         typer.Option("--package-version", help="Semantic version for the candidate package."),
     ] = "0.1.0",
+    use_llm: Annotated[
+        bool,
+        typer.Option(
+            "--llm/--no-llm",
+            help="Use the optional structured LLM hypothesis planner.",
+        ),
+    ] = False,
 ) -> None:
     """Build a profile, claims, and optionally an observe-only Agent Package."""
 
@@ -100,7 +118,12 @@ def onboard(
         service_ids=service_ids,
         package_version=package_version,
     )
-    _run_onboarding(request, output)
+    try:
+        planner = LLMKnowledgePlanner() if use_llm else None
+    except RuntimeError as exc:
+        typer.secho(f"LLM planner unavailable: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from exc
+    _run_onboarding(request, output, planner)
 
 
 @app.command()

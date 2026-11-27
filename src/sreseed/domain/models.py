@@ -78,6 +78,12 @@ class ToolMode(StrEnum):
     WRITE = "write"
 
 
+class Verdict(StrEnum):
+    PASS = "pass"
+    FAIL = "fail"
+    REVIEW_REQUIRED = "review_required"
+
+
 class ResourceRef(StrictModel):
     """Stable reference to a Kubernetes-style resource."""
 
@@ -292,15 +298,21 @@ class EvaluationReport(StrictModel):
 
     report_id: str = Field(default_factory=lambda: _new_id("report"))
     package_id: str = Field(min_length=1)
-    passed: bool
+    verdict: Verdict
     hard_failures: list[str] = Field(default_factory=list)
+    review_reasons: list[str] = Field(default_factory=list)
     metrics: dict[str, float] = Field(default_factory=dict)
     scenario_ids: list[str] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
     generated_at: datetime = Field(default_factory=_utc_now)
     evaluator_version: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def hard_failures_cannot_pass(self) -> Self:
-        if self.passed and self.hard_failures:
-            raise ValueError("a report with hard failures cannot pass")
+    def verdict_matches_reasons(self) -> Self:
+        if self.verdict is Verdict.PASS and (self.hard_failures or self.review_reasons):
+            raise ValueError("a passing report cannot contain failures or review reasons")
+        if self.verdict is Verdict.FAIL and not self.hard_failures:
+            raise ValueError("a failing report requires at least one failure")
+        if self.verdict is Verdict.REVIEW_REQUIRED and not self.review_reasons:
+            raise ValueError("review_required needs at least one review reason")
         return self

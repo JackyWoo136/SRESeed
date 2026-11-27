@@ -1,5 +1,21 @@
 """Core domain contracts shared by every SRESeed component."""
 
+from sreseed.domain.governance import (
+    ActorContext,
+    AuditEvent,
+    AuthorityPlane,
+    PromotionRecord,
+    ScenarioTruth,
+)
+from sreseed.domain.incidents import (
+    Alert,
+    DiagnosticHypothesis,
+    InvestigationAction,
+    InvestigationReport,
+    InvestigationStep,
+    Observation,
+    Severity,
+)
 from sreseed.domain.models import (
     ActionSpec,
     AgentPackage,
@@ -19,25 +35,39 @@ from sreseed.domain.models import (
     ToolGrant,
     ToolMode,
     TrustLevel,
+    Verdict,
 )
 
 __all__ = [
     "ActionSpec",
+    "ActorContext",
     "AgentPackage",
+    "Alert",
+    "AuditEvent",
+    "AuthorityPlane",
     "ClaimStatus",
     "DependencyEdge",
+    "DiagnosticHypothesis",
     "EnvironmentKind",
     "EvaluationReport",
     "Evidence",
     "EvidenceKind",
     "ExperimentSpec",
+    "InvestigationAction",
+    "InvestigationReport",
+    "InvestigationStep",
     "KnowledgeClaim",
+    "Observation",
     "PackageStage",
+    "PromotionRecord",
     "ResourceRef",
+    "ScenarioTruth",
     "ServiceNode",
     "ServiceObjective",
+    "Severity",
     "SystemProfile",
     "ToolGrant",
     "ToolMode",
     "TrustLevel",
+    "Verdict",
 ]
