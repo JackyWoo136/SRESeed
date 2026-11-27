@@ -20,3 +20,4 @@ dist/
 .artifacts/
 .sreseed/
 .cursor/
+conf/config.yaml
