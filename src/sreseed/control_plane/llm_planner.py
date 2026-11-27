@@ -11,6 +11,7 @@ from pydantic import Field
 
 from sreseed.domain import ClaimStatus, KnowledgeClaim, SystemProfile
 from sreseed.domain.models import StrictModel
+from sreseed.settings import load_settings
 
 
 class LLMPlannerUnavailableError(RuntimeError):
@@ -49,12 +50,13 @@ class LLMKnowledgePlanner:
         if not resolved_key:
             raise LLMPlannerUnavailableError("OPENAI_API_KEY is required for LLM planning")
 
+        settings = load_settings()
         kwargs: dict[str, Any] = {
-            "model": model or os.getenv("SRESEED_MODEL", "gpt-4.1-mini"),
+            "model": model or settings.llm.model,
             "api_key": resolved_key,
             "temperature": 0,
         }
-        resolved_base_url = base_url or os.getenv("OPENAI_BASE_URL")
+        resolved_base_url = base_url or settings.llm.base_url
         if resolved_base_url:
             kwargs["base_url"] = resolved_base_url
         self._model = ChatOpenAI(**kwargs).with_structured_output(HypothesisBatch)

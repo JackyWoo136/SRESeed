@@ -60,9 +60,9 @@ spec:
               containerPort: 3000
           env:
             - name: GF_SECURITY_ADMIN_USER
-              value: admin
+              value: __GRAFANA_ADMIN_USER__
             - name: GF_SECURITY_ADMIN_PASSWORD
-              value: sreseed
+              value: __GRAFANA_ADMIN_PASSWORD__
             - name: GF_AUTH_ANONYMOUS_ENABLED
               value: "true"
             - name: GF_AUTH_ANONYMOUS_ORG_ROLE

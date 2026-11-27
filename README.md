@@ -252,7 +252,21 @@ uv run sreseed onboard ./manifests/app.yaml \
 
 ### 运行真实 Kubernetes 端到端演示
 
-macOS 可以使用 Colima，也可以直接使用已经运行的 Docker Desktop：
+日常把整套本地环境拉起来：
+
+```bash
+bash scripts/up.sh
+```
+
+脚本会检查 Docker、kind 集群、演示工作负载、监控组件，以及 Grafana 和 Prometheus 的本机端口转发。已经在运行的保持不动，没有运行的才启动。控制台页面和 API 由同一个进程提供，每次调用都会重启这个进程。日志写在 `.sreseed/run/`。
+
+启动完成后：
+
+- 控制台：<http://127.0.0.1:8787>
+- Grafana：<http://127.0.0.1:3000>
+- Prometheus：<http://127.0.0.1:9090>
+
+第一次准备本机工具时，macOS 可以使用 Colima，也可以直接使用已经运行的 Docker Desktop：
 
 ```bash
 brew install colima docker kind kubernetes-cli helm
@@ -260,7 +274,7 @@ colima start --cpu 4 --memory 6 --disk 30 --vm-type vz --runtime docker
 bash scripts/kind-up.sh
 ```
 
-脚本会创建一个三节点 `kind-sreseed` 集群，并部署：
+脚本会按 `conf/config.yaml` 创建一个三节点集群。这份本地配置的默认 context 是 `kind-sreseed`，并部署：
 
 - `checkout`：2个副本；
 - `payment`：2个副本；
@@ -310,7 +324,7 @@ Package stage: production
 bash scripts/monitoring-ui.sh
 ```
 
-- Grafana：<http://127.0.0.1:3000>，打开后进入 `SRESeed / SRESeed 集群监控`。本地沙箱允许匿名查看；编辑账号是 `admin` / `sreseed`，只适用于这台机器，不能带到共享环境。
+- Grafana：<http://127.0.0.1:3000>，打开后进入 `SRESeed / SRESeed 集群监控`。本地沙箱允许匿名查看。编辑账号写在 `conf/config.yaml` 的 `monitoring.grafana_admin_user` 和 `monitoring.grafana_admin_password`，只适用于这台机器，不能带到共享环境。
 - Prometheus：<http://127.0.0.1:9090>。请求速率大约需要一分钟采样后才出现，因为 recording rule 使用 `rate(...[1m])`。
 
 面板包含演示服务请求速率、5xx 比例、可用副本、容器 CPU、内存、Pod 重启和采集目标状态。监控组件运行在 `sreseed-monitoring`，该 Namespace 没有沙箱标签，故障注入不能修改它。
@@ -333,6 +347,12 @@ uv run sreseed console
 ```bash
 bash scripts/kind-down.sh
 ```
+
+### 配置
+
+本地沙箱配置集中在 `conf/config.yaml`：集群名、kubeconfig context、Namespace、控制台地址、数据库路径、监控端口、Grafana 管理口令和模型名。命令行参数和环境变量优先于文件。`scripts/kind-up.sh` 会在应用 Grafana 清单时把口令占位符替换成这份配置，清单本身不保存口令。
+
+`conf/config.example.yaml` 是脱敏模板。集群名、Namespace、口令、数据库路径和模型地址都是占位符。换环境或对外分享时复制这份文件，不要写入真实口令、API Key、家目录或内网地址。模型密钥只通过环境变量 `OPENAI_API_KEY` 提供。
 
 ### 为什么选择 kind
 
@@ -588,6 +608,10 @@ metadata:
 ## 项目结构
 
 ```text
+conf/
+├── config.yaml                 # 本地沙箱配置
+└── config.example.yaml         # 脱敏模板
+
 src/sreseed/
 ├── adapters/           # 真实Kubernetes发现、只读工具与受限执行器
 ├── console/            # 本地控制台 API 与页面
@@ -600,6 +624,7 @@ src/sreseed/
 ├── policies/           # 确定性实验安全策略
 ├── runtime/            # LangGraph RCA子Agent与可选LLM调查规划
 ├── storage/            # SQLite Registry、晋级、回滚和审计
+├── settings.py         # conf/config.yaml 加载
 ├── artifacts.py        # 原子化 JSON 产物写入
 ├── cluster_cli.py      # 真实集群命令
 └── cli.py              # Typer根CLI
@@ -614,8 +639,10 @@ deploy/
 └── monitoring/                    # Prometheus、kube-state-metrics与Grafana
 
 scripts/
+├── up.sh                          # 一键启动：仅重启控制台，其余按运行状态补齐
 ├── kind-up.sh
 ├── kind-down.sh
+├── load-config.sh
 └── monitoring-ui.sh
 
 tests/

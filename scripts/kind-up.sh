@@ -2,12 +2,17 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLUSTER_NAME="${SRESEED_CLUSTER_NAME:-sreseed}"
-CONTEXT="kind-${CLUSTER_NAME}"
+# shellcheck source=scripts/load-config.sh
+source "${ROOT_DIR}/scripts/load-config.sh"
+load_sreseed_config "${ROOT_DIR}"
+CLUSTER_NAME="${SRESEED_CLUSTER_NAME}"
+CONTEXT="${SRESEED_CONTEXT}"
+DEMO_NAMESPACE="${SRESEED_NAMESPACE}"
+MONITORING_NAMESPACE="${SRESEED_MONITORING_NAMESPACE}"
 
 if command -v colima >/dev/null 2>&1; then
   export DOCKER_HOST="${DOCKER_HOST:-unix://${HOME}/.colima/default/docker.sock}"
-  export DOCKER_CONFIG="${DOCKER_CONFIG:-${ROOT_DIR}/deploy/kind/docker}"
+  export DOCKER_CONFIG="${DOCKER_CONFIG:-${ROOT_DIR}/${SRESEED_DOCKER_CONFIG}}"
 fi
 
 for command in docker kind kubectl; do
@@ -19,7 +24,12 @@ done
 
 if ! docker info >/dev/null 2>&1; then
   if command -v colima >/dev/null 2>&1; then
-    colima start --cpu 4 --memory 6 --disk 30 --vm-type vz --runtime docker
+    colima start \
+      --cpu "${SRESEED_COLIMA_CPU}" \
+      --memory "${SRESEED_COLIMA_MEMORY}" \
+      --disk "${SRESEED_COLIMA_DISK}" \
+      --vm-type vz \
+      --runtime docker
   else
     echo "Docker is not running and Colima is unavailable." >&2
     exit 1
@@ -37,21 +47,31 @@ kubectl config use-context "${CONTEXT}" >/dev/null
 kubectl apply -f "${ROOT_DIR}/deploy/demo/shop.yaml"
 kubectl apply -f "${ROOT_DIR}/deploy/monitoring/namespace.yaml" \
   -f "${ROOT_DIR}/deploy/monitoring/kube-state-metrics.yaml" \
-  -f "${ROOT_DIR}/deploy/monitoring/prometheus.yaml" \
-  -f "${ROOT_DIR}/deploy/monitoring/grafana.yaml"
+  -f "${ROOT_DIR}/deploy/monitoring/prometheus.yaml"
+rendered_grafana="$(mktemp)"
+cleanup_grafana() { rm -f "${rendered_grafana}"; }
+trap cleanup_grafana EXIT
+(
+  cd "${ROOT_DIR}" && uv run python -m sreseed.settings --render \
+    "${ROOT_DIR}/deploy/monitoring/grafana.yaml"
+) > "${rendered_grafana}"
+kubectl apply -f "${rendered_grafana}"
+rm -f "${rendered_grafana}"
 kubectl create configmap grafana-dashboard \
-  --namespace sreseed-monitoring \
+  --namespace "${MONITORING_NAMESPACE}" \
   --from-file="sreseed.json=${ROOT_DIR}/deploy/monitoring/grafana-dashboard.json" \
   --dry-run=client \
   --output yaml | kubectl apply -f -
-kubectl rollout restart deployment/payment deployment/checkout deployment/loadgen -n sreseed-demo
-kubectl rollout status deployment/payment -n sreseed-demo --timeout=180s
-kubectl rollout status deployment/checkout -n sreseed-demo --timeout=180s
-kubectl rollout status deployment/loadgen -n sreseed-demo --timeout=180s
-kubectl rollout status deployment/kube-state-metrics -n sreseed-monitoring --timeout=600s
-kubectl rollout status deployment/prometheus -n sreseed-monitoring --timeout=600s
-kubectl rollout restart deployment/grafana -n sreseed-monitoring
-kubectl rollout status deployment/grafana -n sreseed-monitoring --timeout=600s
+kubectl rollout restart deployment/payment deployment/checkout deployment/loadgen \
+  -n "${DEMO_NAMESPACE}"
+kubectl rollout status deployment/payment -n "${DEMO_NAMESPACE}" --timeout=180s
+kubectl rollout status deployment/checkout -n "${DEMO_NAMESPACE}" --timeout=180s
+kubectl rollout status deployment/loadgen -n "${DEMO_NAMESPACE}" --timeout=180s
+kubectl rollout status deployment/kube-state-metrics \
+  -n "${MONITORING_NAMESPACE}" --timeout=600s
+kubectl rollout status deployment/prometheus -n "${MONITORING_NAMESPACE}" --timeout=600s
+kubectl rollout restart deployment/grafana -n "${MONITORING_NAMESPACE}"
+kubectl rollout status deployment/grafana -n "${MONITORING_NAMESPACE}" --timeout=600s
 
 echo "SRESeed sandbox is ready on context ${CONTEXT}."
 echo "Open monitoring with: bash scripts/monitoring-ui.sh"

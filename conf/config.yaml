@@ -1,0 +1,36 @@
+# Local sandbox settings for this checkout.
+# Share conf/config.example.yaml instead of this file.
+# Model credentials stay in the OPENAI_API_KEY environment variable.
+cluster:
+  name: sreseed
+  context: kind-sreseed
+  demo_namespace: sreseed-demo
+  monitoring_namespace: sreseed-monitoring
+  sandbox_label: sreseed.io/sandbox
+
+console:
+  host: 127.0.0.1
+  port: 8787
+  database: .sreseed/console.db
+
+monitoring:
+  grafana_local_port: 3000
+  prometheus_local_port: 9090
+  grafana_admin_user: admin
+  grafana_admin_password: sreseed
+
+llm:
+  model: gpt-4.1-mini
+  base_url: ""
+
+runtime:
+  docker_config: deploy/kind/docker
+  colima_cpu: 4
+  colima_memory_gib: 6
+  colima_disk_gib: 30
+
+storage:
+  cluster_database: .sreseed/state.db
+  e2e_database: .sreseed/e2e.db
+  investigation_output: .artifacts/investigation.json
+  e2e_output: .artifacts/kind-e2e

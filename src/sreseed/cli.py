@@ -22,6 +22,7 @@ from sreseed.discovery import DiscoveryError
 from sreseed.domain import EnvironmentKind, ExperimentSpec
 from sreseed.packages import PackageBuildError
 from sreseed.policies import ExperimentPolicyConfig, ExperimentPolicyEngine
+from sreseed.settings import load_settings
 
 app = typer.Typer(
     name="sreseed",
@@ -198,12 +199,18 @@ def validate_experiment(
 
 @app.command()
 def console(
-    host: Annotated[str, typer.Option("--host")] = "127.0.0.1",
-    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8787,
-    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/console.db"),
-    context: Annotated[str, typer.Option("--context")] = "kind-sreseed",
+    host: Annotated[str | None, typer.Option("--host")] = None,
+    port: Annotated[int | None, typer.Option("--port", min=1, max=65535)] = None,
+    database: Annotated[Path | None, typer.Option("--database")] = None,
+    context: Annotated[str | None, typer.Option("--context")] = None,
 ) -> None:
     """Open the local console for agents, reports, and sandbox tasks."""
+
+    settings = load_settings()
+    host = host or settings.console.host
+    port = port or settings.console.port
+    database = database or Path(settings.console.database)
+    context = context or settings.cluster.context
 
     try:
         from sreseed.console.app import serve

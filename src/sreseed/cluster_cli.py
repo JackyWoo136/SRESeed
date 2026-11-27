@@ -40,6 +40,7 @@ from sreseed.knowledge import derive_baseline_claims
 from sreseed.packages import AgentPackageBuilder
 from sreseed.policies import ExperimentPolicyConfig, ExperimentPolicyEngine
 from sreseed.runtime import LLMInvestigationPlanner, RCAAgent
+from sreseed.settings import load_settings
 from sreseed.storage import SQLiteRegistry
 
 app = typer.Typer(help="Operate SRESeed against a live, explicitly scoped cluster.")
@@ -103,12 +104,12 @@ def onboard_cluster(
         list[str],
         typer.Option("--service", help="Repeat for every service in the child package."),
     ],
-    context: Annotated[str, typer.Option("--context")] = "kind-sreseed",
+    context: Annotated[str | None, typer.Option("--context")] = None,
     package_version: Annotated[str, typer.Option("--package-version")] = "0.1.0",
     database: Annotated[
-        Path,
+        Path | None,
         typer.Option("--database", help="SQLite registry path."),
-    ] = Path(".sreseed/state.db"),
+    ] = None,
     use_llm: Annotated[
         bool,
         typer.Option("--llm/--no-llm", help="Use the optional LLM hypothesis planner."),
@@ -116,6 +117,9 @@ def onboard_cluster(
 ) -> None:
     """Discover a live namespace and register a candidate child package."""
 
+    settings = load_settings()
+    context = context or settings.cluster.context
+    database = database or Path(settings.storage.cluster_database)
     try:
         planner = LLMKnowledgePlanner() if use_llm else None
         profile, claims, package = _onboard_live(
@@ -144,9 +148,9 @@ def investigate(
     package_id: Annotated[str, typer.Option("--package-id")],
     alert_service: Annotated[str, typer.Option("--alert-service")],
     namespace: Annotated[str, typer.Option("--namespace")],
-    context: Annotated[str, typer.Option("--context")] = "kind-sreseed",
-    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/state.db"),
-    output: Annotated[Path, typer.Option("--output", "-o")] = Path(".artifacts/investigation.json"),
+    context: Annotated[str | None, typer.Option("--context")] = None,
+    database: Annotated[Path | None, typer.Option("--database")] = None,
+    output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     use_llm: Annotated[
         bool,
         typer.Option("--llm/--no-llm", help="Use the optional LLM investigation planner."),
@@ -154,6 +158,10 @@ def investigate(
 ) -> None:
     """Run a bounded read-only RCA child agent against a live cluster."""
 
+    settings = load_settings()
+    context = context or settings.cluster.context
+    database = database or Path(settings.storage.cluster_database)
+    output = output or Path(settings.storage.investigation_output)
     registry = SQLiteRegistry(database)
     package = registry.get_package(package_id)
     if package is None:
@@ -192,10 +200,10 @@ def investigate(
 
 @app.command("e2e")
 def sandbox_e2e(
-    context: Annotated[str, typer.Option("--context")] = "kind-sreseed",
-    namespace: Annotated[str, typer.Option("--namespace")] = "sreseed-demo",
-    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/e2e.db"),
-    output_dir: Annotated[Path, typer.Option("--output", "-o")] = Path(".artifacts/kind-e2e"),
+    context: Annotated[str | None, typer.Option("--context")] = None,
+    namespace: Annotated[str | None, typer.Option("--namespace")] = None,
+    database: Annotated[Path | None, typer.Option("--database")] = None,
+    output_dir: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     approved_by: Annotated[str, typer.Option("--approved-by")] = "local-operator",
     use_llm: Annotated[
         bool,
@@ -207,6 +215,11 @@ def sandbox_e2e(
 ) -> None:
     """Run onboarding, real fault injection, RCA, evaluation, and promotion."""
 
+    settings = load_settings()
+    context = context or settings.cluster.context
+    namespace = namespace or settings.cluster.demo_namespace
+    database = database or Path(settings.storage.e2e_database)
+    output_dir = output_dir or Path(settings.storage.e2e_output)
     version = "0.1.0-e2e." + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
     registry = SQLiteRegistry(database)
     legislative, executive, judicial = _actors()
@@ -395,10 +408,11 @@ def sandbox_e2e(
 
 @app.command("packages")
 def list_packages(
-    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/state.db"),
+    database: Annotated[Path | None, typer.Option("--database")] = None,
 ) -> None:
     """List versioned Agent Packages in the local registry."""
 
+    database = database or Path(load_settings().storage.cluster_database)
     packages = SQLiteRegistry(database).list_packages()
     if not packages:
         typer.echo("No packages registered.")
@@ -412,11 +426,12 @@ def list_packages(
 
 @app.command("audit")
 def audit(
-    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/state.db"),
+    database: Annotated[Path | None, typer.Option("--database")] = None,
     limit: Annotated[int, typer.Option("--limit", min=1, max=1000)] = 100,
 ) -> None:
     """Print append-only governance events."""
 
+    database = database or Path(load_settings().storage.cluster_database)
     for event in SQLiteRegistry(database).list_audit_events(limit=limit):
         typer.echo(
             f"{event.occurred_at.isoformat()}  {event.actor.plane.value}  "

@@ -905,6 +905,7 @@
       try {
         const payload = await api("/api/clusters");
         state.clusters = payload.clusters;
+        if (payload.default_namespace) elements.namespace.value = payload.default_namespace;
         state.context = payload.default_context
           || state.clusters.find((cluster) => cluster.active)?.context
           || state.clusters[0]?.context;

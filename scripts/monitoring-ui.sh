@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTEXT="${SRESEED_CONTEXT:-kind-sreseed}"
-NAMESPACE="${SRESEED_MONITORING_NAMESPACE:-sreseed-monitoring}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/load-config.sh
+source "${ROOT_DIR}/scripts/load-config.sh"
+load_sreseed_config "${ROOT_DIR}"
 
-echo "Grafana    http://127.0.0.1:3000  (local sandbox viewer, admin/sreseed)"
-echo "Prometheus http://127.0.0.1:9090"
+echo "Grafana    http://127.0.0.1:${SRESEED_GRAFANA_PORT}  (viewer; admin account is in conf/config.yaml)"
+echo "Prometheus http://127.0.0.1:${SRESEED_PROMETHEUS_PORT}"
 echo "Press Ctrl-C to stop both port forwards."
 
-kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" port-forward svc/grafana 3000:3000 &
+kubectl --context "${SRESEED_CONTEXT}" --namespace "${SRESEED_MONITORING_NAMESPACE}" \
+  port-forward svc/grafana "${SRESEED_GRAFANA_PORT}:3000" &
 grafana_pid=$!
-kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" port-forward svc/prometheus 9090:9090 &
+kubectl --context "${SRESEED_CONTEXT}" --namespace "${SRESEED_MONITORING_NAMESPACE}" \
+  port-forward svc/prometheus "${SRESEED_PROMETHEUS_PORT}:9090" &
 prometheus_pid=$!
 
 cleanup() {

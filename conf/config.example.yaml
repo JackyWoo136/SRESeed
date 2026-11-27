@@ -1,0 +1,36 @@
+# Sanitized template. Copy to conf/config.yaml and replace every placeholder.
+# Do not put API keys, passwords, home directories, or private hostnames in this file.
+# Provide the model credential only through the OPENAI_API_KEY environment variable.
+cluster:
+  name: example
+  context: kind-example
+  demo_namespace: example-demo
+  monitoring_namespace: example-monitoring
+  sandbox_label: example.io/sandbox
+
+console:
+  host: 127.0.0.1
+  port: 8787
+  database: .data/console.db
+
+monitoring:
+  grafana_local_port: 3000
+  prometheus_local_port: 9090
+  grafana_admin_user: admin
+  grafana_admin_password: change-me
+
+llm:
+  model: your-model-name
+  base_url: https://example.invalid/v1
+
+runtime:
+  docker_config: deploy/kind/docker
+  colima_cpu: 4
+  colima_memory_gib: 6
+  colima_disk_gib: 30
+
+storage:
+  cluster_database: .data/state.db
+  e2e_database: .data/e2e.db
+  investigation_output: .artifacts/investigation.json
+  e2e_output: .artifacts/example-e2e

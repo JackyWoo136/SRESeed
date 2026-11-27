@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sreseed.console.models import PromotionRequest, TaskRequest
 from sreseed.console.service import ConsoleError, ConsoleService
 from sreseed.policies import PolicyViolationError
+from sreseed.settings import load_settings
 from sreseed.storage import AuthorizationError, RegistryError
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -46,6 +47,7 @@ def create_app(service: ConsoleService) -> FastAPI:
     def clusters() -> Any:
         return {
             "default_context": service.context,
+            "default_namespace": load_settings().cluster.demo_namespace,
             "clusters": [item.model_dump(mode="json") for item in service.list_clusters()],
         }
 
@@ -100,11 +102,12 @@ def create_app(service: ConsoleService) -> FastAPI:
         return service.list_tasks(limit, context=context, package_id=package_id)
 
     @app.get("/api/services")
-    def services(namespace: str = "sreseed-demo", context: str | None = None) -> Any:
+    def services(namespace: str | None = None, context: str | None = None) -> Any:
+        resolved_namespace = namespace or load_settings().cluster.demo_namespace
         return {
-            "namespace": namespace,
+            "namespace": resolved_namespace,
             "context": context or service.context,
-            "services": service.list_services(namespace, context=context),
+            "services": service.list_services(resolved_namespace, context=context),
         }
 
     @app.post("/api/tasks")

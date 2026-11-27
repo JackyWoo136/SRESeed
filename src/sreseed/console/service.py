@@ -56,6 +56,7 @@ from sreseed.knowledge import derive_baseline_claims
 from sreseed.packages import AgentPackageBuilder
 from sreseed.policies import ExperimentPolicyConfig, ExperimentPolicyEngine
 from sreseed.runtime import RCAAgent
+from sreseed.settings import load_settings
 from sreseed.storage import SQLiteRegistry
 
 
@@ -66,9 +67,9 @@ class ConsoleError(RuntimeError):
 class ConsoleService:
     """Human-initiated tasks that still pass through the governance planes."""
 
-    def __init__(self, registry: SQLiteRegistry, *, context: str = "kind-sreseed") -> None:
+    def __init__(self, registry: SQLiteRegistry, *, context: str | None = None) -> None:
         self.registry = registry
-        self.context = context
+        self.context = context or load_settings().cluster.context
         self._legislative = ActorContext(
             actor_id="sreseed-builder", plane=AuthorityPlane.LEGISLATIVE
         )

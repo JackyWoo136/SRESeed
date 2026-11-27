@@ -10,6 +10,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from sreseed.domain.models import StrictModel
+from sreseed.settings import load_settings
 
 
 def _utc_now() -> datetime:
@@ -30,7 +31,7 @@ class TaskStatus(StrEnum):
 
 class TaskRequest(StrictModel):
     kind: TaskKind
-    namespace: str = "sreseed-demo"
+    namespace: str = Field(default_factory=lambda: load_settings().cluster.demo_namespace)
     context: str | None = None
     package_id: str | None = None
     system_id: str = "demo-shop"
