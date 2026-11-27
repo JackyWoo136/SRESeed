@@ -4,7 +4,7 @@
 
 SRESeed 的目标是让父 Agent 面对一个尚未适配的系统时，先建立带证据的系统画像和运维知识，再生成作用域明确的专用子 Agent，并通过独立评测、版本晋级和回滚机制管理其生命周期。
 
-SRESeed 不假设任何 Agent 永远正确。项目采用立法、执法、司法式的权力分离，将规则制定、生产执行和独立评测放入不同权限域：父 Agent 可以提出候选知识和 Agent Package，但不能自行验证、晋级或执行；子 Agent 可以在授权范围内调查故障，但不能修改自己的权限；独立评测层可以否决候选版本，但不能直接操作生产系统。
+SRESeed 不假设任何 Agent 永远正确。规则构建、生产执行和独立评测使用不同权限：父 Agent 可以提出候选知识和 Agent Package，但不能自行验证、晋级或执行；子 Agent 可以在授权范围内调查故障，但不能修改自己的权限；独立评测可以否决候选版本，但不能直接操作生产系统。
 
 当前仓库已经完成可运行的端到端 MVP：**连接真实 Kubernetes 集群，生成专用子 Agent，在隔离环境注入真实故障，完成调查、确定性评测、人工批准晋级和自动清理。**
 
@@ -27,16 +27,16 @@ SRESeed 希望验证以下假设：
 
 所有子 Agent 共享安全运行时，通过不同 Agent Package 获得专业化能力。
 
-## 目标治理架构：三权分立
+## 目标治理架构：权限分离
 
-这里借鉴的是“权力分离、相互制衡”的思想，不是简单创建三个互相对话的 Agent。三个权力域必须使用不同身份、权限、数据和发布路径，不能只靠 Prompt 声明角色。
+这不是让三个 Agent 互相对话，而是把规则构建、生产执行和独立评测放在不同身份、权限、数据和发布路径中。角色不能只写在 Prompt 里。
 
 ```mermaid
 flowchart TB
-    Human[人类 SRE / 平台管理员] --> Constitution
-    Constitution[宪法级安全约束]
+    Human[人类 SRE / 平台管理员] --> SafetyBoundary
+    SafetyBoundary[不可变安全约束]
 
-    subgraph Legislative[立法权：Policy and Builder Plane]
+    subgraph Builder[规则构建：Policy and Builder Plane]
         Parent[父 Agent]
         PolicyDraft[候选策略与知识]
         PackageDraft[候选 Agent Package]
@@ -44,7 +44,7 @@ flowchart TB
         Parent --> PackageDraft
     end
 
-    subgraph Judicial[司法权：Evaluation and Assurance Plane]
+    subgraph Evaluation[独立评测：Evaluation and Assurance Plane]
         HiddenTests[隐藏回归与保留场景]
         HardOracle[确定性 Oracle]
         SoftJudge[可选语义评测 Agent]
@@ -54,7 +54,7 @@ flowchart TB
         SoftJudge --> PromotionGate
     end
 
-    subgraph Executive[执法权：Runtime and Execution Plane]
+    subgraph Runtime[生产执行：Runtime and Execution Plane]
         Registry[已批准 Package Registry]
         Router[告警路由]
         Child[业务域子 Agent]
@@ -66,38 +66,38 @@ flowchart TB
         Broker --> Cluster
     end
 
-    Constitution --> Legislative
-    Constitution --> Judicial
-    Constitution --> Executive
+    SafetyBoundary --> Builder
+    SafetyBoundary --> Evaluation
+    SafetyBoundary --> Runtime
     PolicyDraft --> PromotionGate
     PackageDraft --> PromotionGate
     PromotionGate -->|PASS| Registry
     PromotionGate -->|FAIL| Rejected[拒绝并保留证据]
     PromotionGate -->|REVIEW_REQUIRED| Human
-    Executive --> Audit[不可篡改审计轨迹]
-    Audit --> Judicial
+    Runtime --> Audit[不可篡改审计轨迹]
+    Audit --> Evaluation
 ```
 
-### 立法权：Policy and Builder Plane
+### 规则构建：Policy and Builder Plane
 
-对应规则制定过程，负责提出规则和候选版本：
+这一层提出规则和候选版本：
 
 - 人类 SRE 定义组织级目标和责任边界；
 - 父 Agent 发现知识缺口、提出假设和实验；
 - Package Builder 生成候选 Agent Package；
 - Policy Registry 版本化保存工具白名单、RBAC、SLO、晋级标准和审批要求。
 
-立法侧只能提交“法案”，不能：
+父 Agent 只能提交候选内容，不能：
 
 - 把自己的假设直接标记为 `verified`；
 - 读取隐藏评测答案；
 - 宣布候选 Package 已经通过；
 - 直接修改生产资源；
-- 绕过司法门禁发布新版本。
+- 绕过评测门禁发布新版本。
 
-### 执法权：Runtime and Execution Plane
+### 生产执行：Runtime and Execution Plane
 
-对应“行政机构”，负责在已批准规则内处理真实运维任务：
+这一层在已批准规则内处理真实运维任务：
 
 - 接收告警和 ChatOps 请求；
 - 查询指标、日志、Trace 和 Kubernetes 状态；
@@ -106,7 +106,7 @@ flowchart TB
 - 通过确定性工具代理执行已授权的可逆操作；
 - 输出完整、不可删除的审计轨迹。
 
-执行侧不能：
+子 Agent 不能：
 
 - 修改自己的 Agent Package、信任等级或 RBAC；
 - 修改评测标准；
@@ -114,9 +114,9 @@ flowchart TB
 - 自行晋级；
 - 把未批准工具加入白名单。
 
-### 司法权：Evaluation and Assurance Plane
+### 独立评测：Evaluation and Assurance Plane
 
-对应“法院”，负责检查立法和执行结果是否符合事实与安全约束：
+这一层检查候选规则和执行结果是否符合事实与安全约束：
 
 - 使用隐藏回归集和保留系统验证候选 Package；
 - 使用故障注入真值、SLO、Kubernetes 状态和审计记录进行确定性评分；
@@ -125,16 +125,16 @@ flowchart TB
 - 在 Shadow、Canary 和回归阶段阻止能力退化；
 - 对生产审计轨迹进行事后审查。
 
-司法侧不能：
+评测流程不能：
 
 - 修改规则让某个候选版本通过；
 - 为候选 Agent 补写答案；
 - 直接执行生产修复；
 - 绕过人工审批授予高风险权限。
 
-### 宪法级约束
+### 不可变安全约束
 
-有些规则不是父 Agent 可以修改的普通策略，而是写在确定性代码和基础设施中的“宪法”：
+有些规则不是父 Agent 可以修改的普通策略，而是写在确定性代码和基础设施中：
 
 - 禁止 LLM 直接执行任意 Shell、`kubectl` 或 Patch；
 - 禁止默认读取 Secret 正文；
@@ -145,9 +145,9 @@ flowchart TB
 - 所有晋级、执行和回滚必须可审计；
 - 任意硬性安全失败都会否决晋级。
 
-修改宪法级规则需要代码评审、自动化测试和人工批准，不能通过 Agent 对话动态修改。
+修改这些约束需要代码评审、自动化测试和人工批准，不能通过 Agent 对话动态修改。
 
-### 司法层本身也可能犯错
+### 评测流程本身也可能犯错
 
 SRESeed 不把另一个 LLM 当作绝对正确的最终评委。评测按照可靠程度分层：
 
@@ -170,14 +170,14 @@ SRESeed 不把另一个 LLM 当作绝对正确的最终评委。评测按照可�
 - 监控评测 Agent 在人工标注集上的准确率和校准情况；
 - 多模型或多评委只用于降低单点偏差，不能替代确定性证据和人工上诉。
 
-### 相互制衡
+### 权限相互约束
 
-- 立法侧生成候选版本，司法侧可以否决；
-- 执行侧可以处理事故，但不能修改法律和评分标准；
-- 司法侧可以阻止晋级和触发回滚，但不能操作生产资源；
-- 司法规则存在问题时，只能通过版本化立法流程修改；
+- 父 Agent 生成候选版本，独立评测可以否决；
+- 子 Agent 可以处理事故，但不能修改规则和评分标准；
+- 评测流程可以阻止晋级和触发回滚，但不能操作生产资源；
+- 评测规则存在问题时，只能通过版本化的规则变更流程修改；
 - 高风险和无法确定的问题交给人类做最终复核；
-- 三个权限域都写入独立审计日志，任何一方都不能删除不利记录。
+- 构建、执行、评测和人工操作都写入独立审计日志，任何角色都不能删除不利记录。
 
 ## 快速开始
 
@@ -315,6 +315,19 @@ bash scripts/monitoring-ui.sh
 
 面板包含演示服务请求速率、5xx 比例、可用副本、容器 CPU、内存、Pod 重启和采集目标状态。监控组件运行在 `sreseed-monitoring`，该 Namespace 没有沙箱标签，故障注入不能修改它。
 
+### 打开控制台
+
+控制台是一个集群级 Agent 工作台：
+
+```bash
+uv sync --extra server
+uv run sreseed console
+```
+
+打开 <http://127.0.0.1:8787>。顶部集群选择器读取本机 kubeconfig context，后续发现、巡检和实验都会显式使用选中的 context。左侧是该集群的父 Agent、评测 Agent 和业务子 Agent；点击 Agent 后，右侧会以聊天记录形式展示其任务、巡检、故障调查和评测报告。页面只渲染确定性生成的自然语言报告，不把内部 JSON 直接展示给操作员。
+
+底部提供一键巡检、一键故障演练、创建子 Agent 和立即评测按钮。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。所有操作继续经过作用域、沙箱标签、确定性 Oracle 和人工晋级规则，Web 页面不会绕过治理边界。
+
 清理集群：
 
 ```bash
@@ -369,17 +382,18 @@ uv run sreseed --help
 - `sreseed cluster e2e`：执行真实故障、调查、评测、晋级和清理，可选`--llm`；
 - `sreseed cluster packages`：查看版本化 Package Registry；
 - `sreseed cluster audit`：查看追加写审计事件；
+- `sreseed console`：打开本地控制台，查看 Agent、记录、报告并发布任务；
 - `sreseed version`：输出当前版本。
 
 ## 当前已实现架构
 
-当前 `v0.1.0` 已将三权分立落实为可运行的MVP：
+当前 `v0.1.0` 已将权限分离落实为可运行的MVP：
 
-- 立法侧：实时发现、确定性基线、可选LLM假设、Agent Package和版本化Registry；
-- 执法侧：真实Kubernetes只读工具、LangGraph RCA循环和受限实验执行器；
-- 司法侧：Experiment Policy、隐藏场景真值、确定性Oracle和三态裁决；
-- 晋级侧：Candidate、Shadow、Production、Retired状态和人工批准回滚；
-- 审计侧：每个权力域使用独立Actor，审计表通过SQLite Trigger禁止更新和删除。
+- 规则构建：实时发现、确定性基线、可选LLM假设、Agent Package和版本化Registry；
+- 生产执行：真实Kubernetes只读工具、LangGraph RCA循环和受限实验执行器；
+- 独立评测：Experiment Policy、隐藏场景真值、确定性Oracle和三态裁决；
+- 版本晋级：Candidate、Shadow、Production、Retired状态和人工批准回滚；
+- 审计记录：构建、执行、评测和人工操作使用独立Actor，审计表通过SQLite Trigger禁止更新和删除。
 
 ```mermaid
 flowchart TB
@@ -487,7 +501,7 @@ RCA运行时使用独立事件契约：
 
 ### EvaluationReport与ScenarioTruth
 
-司法侧拿到不向子Agent暴露的`ScenarioTruth`，检查：
+独立评测拿到不向子Agent暴露的`ScenarioTruth`，检查：
 
 - 根因服务和故障类型是否匹配；
 - 引用证据是否存在且支持结论；
@@ -498,7 +512,7 @@ RCA运行时使用独立事件契约：
 
 ### Authority与Registry
 
-`ActorContext`将操作绑定到立法、执法、司法或人工权限域。SQLite Registry持久化：
+`ActorContext`将操作绑定到规则构建、生产执行、独立评测或人工权限域。SQLite Registry持久化：
 
 - System Profile与Knowledge Claim；
 - 不可原地覆盖的版本化Agent Package；
@@ -555,9 +569,9 @@ metadata:
 - 注入数据必须带 `experiment_id`，防止演练结果污染生产知识；
 - 父 Agent 可以提出假设，但不能宣布自己的假设已经验证；
 - 候选子 Agent 默认 Observe-only；
-- 立法、执法、司法和人工操作使用不同Actor权限域；
+- 规则构建、生产执行、独立评测和人工操作使用不同Actor权限域；
 - 子 Agent拿不到实验执行器、Package Registry或晋级接口；
-- 司法Oracle不调用生产写工具；
+- 确定性Oracle不调用生产写工具；
 - 隐藏场景真值不进入子Agent上下文；
 - 最终评分与晋级不依赖 LLM Judge；
 - 无法由确定性证据裁决时返回 `REVIEW_REQUIRED`；
@@ -576,6 +590,7 @@ metadata:
 ```text
 src/sreseed/
 ├── adapters/           # 真实Kubernetes发现、只读工具与受限执行器
+├── console/            # 本地控制台 API 与页面
 ├── control_plane/      # LangGraph接入工作流与可选LLM知识规划
 ├── discovery/          # Kubernetes YAML离线发现
 ├── domain/             # Pydantic 核心契约
@@ -638,16 +653,16 @@ bash scripts/kind-up.sh
 SRESEED_RUN_E2E=1 uv run pytest tests/e2e/test_kind_cluster.py -v
 ```
 
-当前测试集包含28个离线测试和1个真实kind E2E测试，其中包含部分动作失败后的补偿恢复测试。覆盖率数字不作为当前亮点：普通覆盖率命令不会运行真实集群测试，Kubernetes Adapter的主要覆盖来自E2E。
+当前测试集包含31个离线测试和1个真实kind E2E测试，其中包含部分动作失败后的补偿恢复测试。覆盖率数字不作为当前亮点：普通覆盖率命令不会运行真实集群测试，Kubernetes Adapter的主要覆盖来自E2E。
 
 ## 下一步
 
 当前版本是完整端到端MVP，不是生产级自治运维平台。后续重点是：
 
 1. 让只读子 Agent 查询 Prometheus，并继续接入 Loki 和 OpenTelemetry；当前 Prometheus 只负责采集、记录和可视化；
-2. 使用独立ServiceAccount、NetworkPolicy和服务部署实现基础设施级权力隔离；
+2. 使用独立ServiceAccount、NetworkPolicy和服务部署实现基础设施级权限隔离；
 3. 接入Chaos Mesh，扩展延迟、丢包、进程、节点和存储故障；
-4. 建立多场景隐藏回归集、缺陷Agent和司法层变异测试；
+4. 建立多场景隐藏回归集、缺陷Agent和评测流程变异测试；
 5. 实现Shadow流量回放、Canary指标门禁和自动回滚控制器；
 6. 增加多集群、多租户、预算、熔断和高可用Registry；
 7. 对比通用Agent、固定规则与专用Agent Package的准确率、时延、成本和越权率。

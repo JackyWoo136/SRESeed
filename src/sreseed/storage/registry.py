@@ -16,6 +16,8 @@ from sreseed.domain import (
     AuditEvent,
     AuthorityPlane,
     EvaluationReport,
+    InspectionReport,
+    InvestigationReport,
     KnowledgeClaim,
     PackageStage,
     PromotionRecord,
@@ -120,6 +122,22 @@ class SQLiteRegistry:
                 BEGIN
                     SELECT RAISE(ABORT, 'audit events are append-only');
                 END;
+
+                CREATE TABLE IF NOT EXISTS reports (
+                    report_id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    package_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS tasks (
+                    task_id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
                 """
             )
 
@@ -318,6 +336,18 @@ class SQLiteRegistry:
                 ),
             )
 
+    def list_evaluations(self, limit: int = 100) -> list[EvaluationReport]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT payload FROM evaluations
+                ORDER BY generated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [self._load(EvaluationReport, row["payload"]) for row in rows]
+
     def get_evaluation(self, report_id: str) -> EvaluationReport | None:
         with self._connect() as connection:
             row = connection.execute(
@@ -437,6 +467,111 @@ class SQLiteRegistry:
                     details={"target": target_package_id, "reason": reason},
                 ),
             )
+
+    def save_report(
+        self,
+        actor: ActorContext,
+        report: InspectionReport | InvestigationReport,
+    ) -> None:
+        self._require(actor, {AuthorityPlane.EXECUTIVE})
+        kind = "inspection" if isinstance(report, InspectionReport) else "investigation"
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO reports (report_id, kind, package_id, created_at, payload)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    report.report_id,
+                    kind,
+                    report.package_id,
+                    report.completed_at.isoformat(),
+                    self._dump(report),
+                ),
+            )
+            self._insert_audit(
+                connection,
+                AuditEvent(
+                    actor=actor,
+                    action=f"{kind}.saved",
+                    subject=report.report_id,
+                    details={"package_id": report.package_id},
+                ),
+            )
+
+    def list_reports(
+        self, limit: int = 100
+    ) -> list[tuple[str, InspectionReport | InvestigationReport]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT kind, payload FROM reports
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        loaded: list[tuple[str, InspectionReport | InvestigationReport]] = []
+        for row in rows:
+            if row["kind"] == "inspection":
+                loaded.append(("inspection", self._load(InspectionReport, row["payload"])))
+            else:
+                loaded.append(("investigation", self._load(InvestigationReport, row["payload"])))
+        return loaded
+
+    def get_report(
+        self,
+        report_id: str,
+    ) -> tuple[str, InspectionReport | InvestigationReport] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT kind, payload FROM reports WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["kind"] == "inspection":
+            return "inspection", self._load(InspectionReport, row["payload"])
+        return "investigation", self._load(InvestigationReport, row["payload"])
+
+    def save_task(self, actor: ActorContext, task: BaseModel) -> None:
+        self._require(actor, {AuthorityPlane.HUMAN})
+        payload = task.model_dump(mode="json")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tasks (task_id, kind, status, created_at, payload)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    str(payload["task_id"]),
+                    str(payload["kind"]),
+                    str(payload["status"]),
+                    str(payload["created_at"]),
+                    self._dump(task),
+                ),
+            )
+            self._insert_audit(
+                connection,
+                AuditEvent(
+                    actor=actor,
+                    action="task.recorded",
+                    subject=str(payload["task_id"]),
+                    details={"kind": payload["kind"], "status": payload["status"]},
+                ),
+            )
+
+    def list_tasks(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT payload FROM tasks
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
 
     def list_audit_events(self, limit: int = 100) -> list[AuditEvent]:
         with self._connect() as connection:

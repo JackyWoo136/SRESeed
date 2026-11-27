@@ -72,6 +72,30 @@ class DiagnosticHypothesis(StrictModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+class ServiceHealth(StrEnum):
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    UNKNOWN = "unknown"
+
+
+class InspectionFinding(StrictModel):
+    service_id: str = Field(min_length=1)
+    status: ServiceHealth
+    summary: str = Field(min_length=1)
+
+
+class InspectionReport(StrictModel):
+    """Read-only sweep of one child agent's service scope."""
+
+    report_id: str = Field(default_factory=lambda: _new_id("inspection"))
+    package_id: str = Field(min_length=1)
+    namespace: str = Field(min_length=1)
+    findings: list[InspectionFinding] = Field(default_factory=list)
+    observations: list[Observation] = Field(default_factory=list)
+    summary: str = Field(min_length=1)
+    completed_at: datetime = Field(default_factory=_utc_now)
+
+
 class InvestigationReport(StrictModel):
     report_id: str = Field(default_factory=lambda: _new_id("investigation"))
     package_id: str = Field(min_length=1)

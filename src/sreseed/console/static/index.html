@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SRESeed 控制台</title>
+  <style>
+    :root {
+      --green: #07c160;
+      --green-dark: #05934a;
+      --chat-green: #95ec69;
+      --ink: #1f2329;
+      --muted: #7c838d;
+      --line: #e4e7eb;
+      --sidebar: #ffffff;
+      --chat: #f3f3f3;
+      --surface: #ffffff;
+      --danger: #d54941;
+      --shadow: 0 20px 60px rgba(38, 50, 56, .16);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: Inter, "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 10% 10%, rgba(7, 193, 96, .12), transparent 34%),
+        linear-gradient(145deg, #edf3ef, #dce4e1);
+      overflow: hidden;
+    }
+    button, select, input { font: inherit; }
+    button { border: 0; }
+    .app-shell {
+      width: min(1380px, calc(100% - 32px));
+      height: min(900px, calc(100% - 32px));
+      margin: 16px auto;
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      overflow: hidden;
+      background: var(--surface);
+      border: 1px solid rgba(22, 34, 29, .08);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+    }
+    .sidebar {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 22px 22px 16px;
+    }
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      border-radius: 13px;
+      color: #fff;
+      background: linear-gradient(145deg, #19cf70, var(--green-dark));
+      box-shadow: 0 8px 18px rgba(7, 193, 96, .25);
+      font-weight: 800;
+      letter-spacing: -.04em;
+    }
+    .brand h1 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+    .brand p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+    .cluster-panel {
+      margin: 0 16px 18px;
+      padding: 14px;
+      display: grid;
+      gap: 11px;
+      border-radius: 13px;
+      background: #f5f7f6;
+      border: 1px solid #edf0ee;
+    }
+    .field-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #555d66;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .live {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--green-dark);
+      font-weight: 500;
+    }
+    .live::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .12);
+    }
+    .live.failed { color: var(--danger); }
+    .live.failed::before {
+      background: var(--danger);
+      box-shadow: 0 0 0 3px rgba(213, 73, 65, .12);
+    }
+    .cluster-panel select,
+    .cluster-panel input,
+    .target-select {
+      width: 100%;
+      height: 38px;
+      padding: 0 11px;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #dfe3e1;
+      border-radius: 9px;
+      outline: none;
+    }
+    .cluster-panel select:focus,
+    .cluster-panel input:focus,
+    .target-select:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .1);
+    }
+    .agent-heading {
+      padding: 0 20px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: .02em;
+    }
+    .agent-count {
+      min-width: 22px;
+      padding: 2px 7px;
+      text-align: center;
+      border-radius: 999px;
+      color: #687078;
+      background: #f0f2f1;
+      font-weight: 600;
+    }
+    .agent-list { min-height: 0; overflow-y: auto; padding: 0 8px 14px; }
+    .agent-item {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 46px minmax(0, 1fr) auto;
+      gap: 11px;
+      align-items: center;
+      padding: 11px 12px;
+      border-radius: 11px;
+      color: inherit;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      transition: background .15s, transform .15s;
+    }
+    .agent-item:hover { background: #f5f7f6; }
+    .agent-item:active { transform: scale(.99); }
+    .agent-item.selected { background: #e9f8ef; }
+    .avatar {
+      width: 46px;
+      height: 46px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border-radius: 12px;
+      color: #fff;
+      background: linear-gradient(145deg, #4b8df8, #356bd4);
+      font-weight: 720;
+      box-shadow: 0 5px 12px rgba(40, 72, 110, .15);
+    }
+    .avatar.legislative { background: linear-gradient(145deg, #2bcf7b, #079951); }
+    .avatar.judicial { background: linear-gradient(145deg, #826ff4, #5e4dc4); }
+    .agent-copy { min-width: 0; }
+    .agent-name {
+      margin: 0 0 4px;
+      overflow: hidden;
+      color: #252a30;
+      font-size: 14px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .agent-summary {
+      margin: 0;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #b8bdc4;
+    }
+    .status-dot.good { background: var(--green); }
+    .status-dot.warn { background: #f1a33c; }
+    .sidebar-footer {
+      padding: 14px 20px 18px;
+      color: #90969e;
+      border-top: 1px solid var(--line);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .conversation {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: 72px minmax(0, 1fr) auto;
+      background: var(--chat);
+    }
+    .chat-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 12px 22px;
+      background: rgba(255, 255, 255, .92);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(12px);
+    }
+    .chat-person { min-width: 0; display: flex; align-items: center; gap: 12px; }
+    .chat-person .avatar { width: 42px; height: 42px; border-radius: 11px; }
+    .chat-title { margin: 0 0 3px; font-size: 16px; font-weight: 680; }
+    .chat-subtitle {
+      margin: 0;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cluster-badge {
+      max-width: 280px;
+      padding: 7px 11px;
+      overflow: hidden;
+      color: #387455;
+      background: #eaf8f0;
+      border: 1px solid #d8f0e2;
+      border-radius: 999px;
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .messages {
+      min-height: 0;
+      overflow-y: auto;
+      padding: 26px clamp(18px, 4vw, 54px) 34px;
+      scroll-behavior: smooth;
+    }
+    .empty-chat {
+      max-width: 460px;
+      margin: 12vh auto 0;
+      padding: 30px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .empty-icon {
+      width: 62px;
+      height: 62px;
+      margin: 0 auto 16px;
+      display: grid;
+      place-items: center;
+      border-radius: 20px;
+      color: var(--green-dark);
+      background: #e4f7ec;
+      font-size: 26px;
+      font-weight: 800;
+    }
+    .empty-chat h2 { margin: 0 0 8px; color: #343a40; font-size: 18px; }
+    .empty-chat p { margin: 0; font-size: 13px; line-height: 1.7; }
+    .message-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin: 0 0 22px;
+    }
+    .message-row.operator { flex-direction: row-reverse; }
+    .message-row .avatar { width: 38px; height: 38px; border-radius: 10px; font-size: 12px; }
+    .bubble-wrap { max-width: min(720px, calc(100% - 58px)); }
+    .message-row.operator .bubble-wrap { display: grid; justify-items: end; }
+    .message-meta {
+      margin: 0 3px 6px;
+      color: #8b9198;
+      font-size: 11px;
+    }
+    .message-row.operator .message-meta { text-align: right; }
+    .bubble {
+      position: relative;
+      padding: 13px 15px;
+      color: #272c32;
+      background: #fff;
+      border: 1px solid rgba(25, 38, 31, .06);
+      border-radius: 4px 13px 13px 13px;
+      box-shadow: 0 3px 10px rgba(36, 45, 40, .06);
+      font-size: 14px;
+      line-height: 1.72;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .message-row.operator .bubble {
+      background: var(--chat-green);
+      border-color: rgba(43, 130, 28, .12);
+      border-radius: 13px 4px 13px 13px;
+      box-shadow: 0 3px 10px rgba(53, 140, 47, .08);
+    }
+    .message-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 7px;
+      color: #21262c;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .message-title::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+    .message-row.operator .message-title::before { background: #348f27; }
+    .message-status {
+      margin-top: 9px;
+      color: #758079;
+      font-size: 11px;
+    }
+    .action-dock {
+      padding: 13px 18px 16px;
+      background: rgba(255, 255, 255, .94);
+      border-top: 1px solid var(--line);
+      backdrop-filter: blur(12px);
+    }
+    .action-topline {
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 9px;
+    }
+    #notice {
+      margin: 0;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #notice.ok { color: var(--green-dark); }
+    #notice.bad { color: var(--danger); }
+    .target-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .target-select { width: min(280px, 34vw); height: 32px; padding: 0 8px; font-size: 12px; }
+    .action-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .quick-action {
+      min-height: 44px;
+      padding: 9px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: #374047;
+      background: #f6f8f7;
+      border: 1px solid #e0e5e2;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: border-color .15s, background .15s, transform .15s;
+    }
+    .quick-action:hover:not(:disabled) { border-color: #a8dcbc; background: #f0faf4; }
+    .quick-action:active:not(:disabled) { transform: translateY(1px); }
+    .quick-action.primary { color: #fff; background: var(--green); border-color: var(--green); }
+    .quick-action.primary:hover:not(:disabled) { background: var(--green-dark); }
+    .quick-action:disabled { opacity: .42; cursor: not-allowed; }
+    .action-symbol { font-size: 16px; line-height: 1; }
+    .busy .quick-action { pointer-events: none; }
+    @media (max-width: 900px) {
+      body { overflow: auto; }
+      .app-shell {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        grid-template-columns: 280px minmax(0, 1fr);
+        border-radius: 0;
+      }
+      .action-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .target-box span { display: none; }
+    }
+    @media (max-width: 680px) {
+      .app-shell { grid-template-columns: 92px minmax(0, 1fr); }
+      .brand { justify-content: center; padding-inline: 8px; }
+      .brand-copy, .cluster-panel, .agent-heading, .agent-copy, .status-dot, .sidebar-footer { display: none; }
+      .agent-item { display: flex; justify-content: center; padding-inline: 8px; }
+      .messages { padding-inline: 12px; }
+      .chat-header { padding-inline: 14px; }
+      .cluster-badge { display: none; }
+      .action-dock { padding-inline: 10px; }
+      .quick-action { font-size: 12px; padding-inline: 6px; }
+      .action-symbol { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">SR</div>
+        <div class="brand-copy">
+          <h1>SRESeed</h1>
+          <p>Agent Control Workspace</p>
+        </div>
+      </div>
+
+      <div class="cluster-panel">
+        <label>
+          <span class="field-label">当前集群 <span class="live" id="connection-status">检测中</span></span>
+          <select id="cluster-select" aria-label="选择集群"></select>
+        </label>
+        <label>
+          <span class="field-label">Namespace</span>
+          <input id="namespace-input" value="sreseed-demo" aria-label="Namespace">
+        </label>
+      </div>
+
+      <div class="agent-heading">
+        <span>AGENT 通讯录</span>
+        <span class="agent-count" id="agent-count">0</span>
+      </div>
+      <div class="agent-list" id="agent-list"></div>
+      <div class="sidebar-footer">
+        所有写操作仍经过沙箱策略。生产晋级必须由人工批准。
+      </div>
+    </aside>
+
+    <main class="conversation" id="conversation">
+      <header class="chat-header">
+        <div class="chat-person">
+          <div class="avatar legislative" id="header-avatar">父</div>
+          <div>
+            <h2 class="chat-title" id="chat-title">选择一个 Agent</h2>
+            <p class="chat-subtitle" id="chat-subtitle">查看它的自然语言报告与运行记录</p>
+          </div>
+        </div>
+        <div class="cluster-badge" id="cluster-badge">未选择集群</div>
+      </header>
+
+      <section class="messages" id="messages" aria-live="polite"></section>
+
+      <footer class="action-dock">
+        <div class="action-topline">
+          <p id="notice">选择左侧 Agent 后即可发起任务。</p>
+          <div class="target-box">
+            <span>演练目标</span>
+            <select class="target-select" id="target-select" aria-label="故障演练目标"></select>
+          </div>
+        </div>
+        <div class="action-row">
+          <button class="quick-action primary" type="button" data-action="inspection">
+            <span class="action-symbol">✓</span>一键巡检
+          </button>
+          <button class="quick-action" type="button" data-action="drill">
+            <span class="action-symbol">↯</span>一键故障演练
+          </button>
+          <button class="quick-action" type="button" data-action="child_agent">
+            <span class="action-symbol">＋</span>创建子 Agent
+          </button>
+          <button class="quick-action" type="button" data-action="evaluation">
+            <span class="action-symbol">◇</span>立即评测
+          </button>
+        </div>
+      </footer>
+    </main>
+  </div>
+  <script>
+    const elements = {
+      cluster: document.querySelector("#cluster-select"),
+      namespace: document.querySelector("#namespace-input"),
+      agents: document.querySelector("#agent-list"),
+      agentCount: document.querySelector("#agent-count"),
+      messages: document.querySelector("#messages"),
+      title: document.querySelector("#chat-title"),
+      subtitle: document.querySelector("#chat-subtitle"),
+      avatar: document.querySelector("#header-avatar"),
+      badge: document.querySelector("#cluster-badge"),
+      connection: document.querySelector("#connection-status"),
+      notice: document.querySelector("#notice"),
+      target: document.querySelector("#target-select"),
+      conversation: document.querySelector("#conversation")
+    };
+
+    const state = {
+      clusters: [],
+      context: null,
+      agents: [],
+      selectedAgentId: null,
+      messages: [],
+      reports: [],
+      tasks: [],
+      services: [],
+      busy: false
+    };
+
+    const roleNames = {
+      legislative: "系统发现与候选构建",
+      judicial: "独立评测",
+      executive: "业务故障调查"
+    };
+    const statusNames = {
+      active: "在线",
+      observe: "只读观察",
+      pass: "最近评测通过",
+      fail: "最近评测未通过",
+      review_required: "等待人工复核",
+      healthy: "运行正常",
+      degraded: "发现异常",
+      succeeded: "已完成",
+      failed: "未完成",
+      candidate: "候选阶段",
+      shadow: "影子阶段",
+      production: "生产阶段",
+      "no evaluation yet": "尚未评测",
+      deployment_scaled_to_zero: "已定位缩容故障"
+    };
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function query(values) {
+      return new URLSearchParams(
+        Object.entries(values).filter(([, value]) => value !== null && value !== undefined)
+      ).toString();
+    }
+
+    async function api(path, options) {
+      const response = await fetch(path, options);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail || response.statusText);
+      return body;
+    }
+
+    function selectedAgent() {
+      return state.agents.find((agent) => agent.agent_id === state.selectedAgentId) || null;
+    }
+
+    function initials(agent) {
+      if (!agent) return "?";
+      if (agent.role === "legislative") return "父";
+      if (agent.role === "judicial") return "评";
+      return (agent.name || "子").replace("子 Agent", "").trim().slice(0, 1).toUpperCase() || "子";
+    }
+
+    function avatarClass(agent) {
+      return agent?.role === "legislative"
+        ? "legislative"
+        : agent?.role === "judicial"
+          ? "judicial"
+          : "executive";
+    }
+
+    function formatTime(value) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return new Intl.DateTimeFormat("zh-CN", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit"
+      }).format(date);
+    }
+
+    function show(message, bad = false) {
+      elements.notice.className = bad ? "bad" : "ok";
+      elements.notice.textContent = message;
+    }
+
+    function setBusy(busy) {
+      state.busy = busy;
+      elements.conversation.classList.toggle("busy", busy);
+      renderActions();
+    }
+
+    function statusClass(agent) {
+      if (["active", "observe", "pass"].includes(agent.status)) return "good";
+      if (["fail", "review_required"].includes(agent.status)) return "warn";
+      return "";
+    }
+
+    function renderAgents() {
+      elements.agentCount.textContent = state.agents.length;
+      elements.agents.innerHTML = state.agents.map((agent) => `
+        <button class="agent-item ${agent.agent_id === state.selectedAgentId ? "selected" : ""}"
+                type="button" data-agent-id="${escapeHtml(agent.agent_id)}">
+          <span class="avatar ${avatarClass(agent)}">${escapeHtml(initials(agent))}</span>
+          <span class="agent-copy">
+            <span class="agent-name">${escapeHtml(agent.name)}</span>
+            <span class="agent-summary">${escapeHtml(roleNames[agent.role] || agent.role)} · ${escapeHtml(statusNames[agent.status] || agent.status)}</span>
+          </span>
+          <span class="status-dot ${statusClass(agent)}"></span>
+        </button>
+      `).join("");
+    }
+
+    function renderHeader() {
+      const agent = selectedAgent();
+      if (!agent) {
+        elements.title.textContent = "选择一个 Agent";
+        elements.subtitle.textContent = "查看它的自然语言报告与运行记录";
+        elements.avatar.textContent = "?";
+        elements.avatar.className = "avatar";
+      } else {
+        elements.title.textContent = agent.name;
+        elements.subtitle.textContent =
+          `${roleNames[agent.role] || agent.role} · ${statusNames[agent.stage] || agent.stage} · ${statusNames[agent.status] || agent.status}`;
+        elements.avatar.textContent = initials(agent);
+        elements.avatar.className = `avatar ${avatarClass(agent)}`;
+      }
+      elements.badge.textContent = state.context
+        ? `${state.context} / ${elements.namespace.value}`
+        : "未选择集群";
+    }
+
+    function emptyMessage(agent) {
+      const summary = agent?.summary || "选择左侧 Agent, 它的报告会像聊天记录一样显示在这里。";
+      return `
+        <div class="empty-chat">
+          <div class="empty-icon">${escapeHtml(initials(agent))}</div>
+          <h2>还没有运行记录</h2>
+          <p>${escapeHtml(summary)}</p>
+        </div>
+      `;
+    }
+
+    function renderMessages() {
+      const agent = selectedAgent();
+      if (!state.messages.length) {
+        elements.messages.innerHTML = emptyMessage(agent);
+        return;
+      }
+      elements.messages.innerHTML = state.messages.map((message) => {
+        const operator = message.sender === "operator";
+        const avatar = operator ? "我" : initials(agent);
+        const metaName = operator ? "控制台操作员" : agent?.name || "Agent";
+        return `
+          <article class="message-row ${operator ? "operator" : "agent"}">
+            <span class="avatar ${operator ? "" : avatarClass(agent)}">${escapeHtml(avatar)}</span>
+            <div class="bubble-wrap">
+              <div class="message-meta">${escapeHtml(metaName)} · ${escapeHtml(formatTime(message.created_at))}</div>
+              <div class="bubble">
+                <div class="message-title">${escapeHtml(message.title)}</div>
+                <div>${escapeHtml(message.body)}</div>
+                <div class="message-status">${escapeHtml(statusNames[message.status] || message.status)}</div>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+      requestAnimationFrame(() => {
+        elements.messages.scrollTop = elements.messages.scrollHeight;
+      });
+    }
+
+    function drillTargets() {
+      const agent = selectedAgent();
+      const children = agent?.role === "executive"
+        ? [agent]
+        : agent?.role === "legislative"
+          ? state.agents.filter((item) => item.role === "executive")
+          : [];
+      return children.flatMap((child) => (child.services || []).map((service) => ({
+        value: `${child.agent_id}|${service}`,
+        label: agent?.role === "legislative"
+          ? `${service.split("/").at(-1)} · ${child.name}`
+          : service,
+        packageId: child.agent_id,
+        service
+      })));
+    }
+
+    function selectedDrillTarget() {
+      return drillTargets().find((target) => target.value === elements.target.value) || null;
+    }
+
+    function renderTarget() {
+      const targets = drillTargets();
+      const previous = elements.target.value;
+      elements.target.innerHTML = targets.map((target) =>
+        `<option value="${escapeHtml(target.value)}">${escapeHtml(target.label)}</option>`
+      ).join("") || "<option value=''>创建子 Agent 后可选择演练目标</option>";
+      const preferred = targets.find((target) => target.value === previous)
+        || targets.find((target) => target.service.endsWith("/payment"))
+        || targets.at(-1);
+      elements.target.value = preferred?.value || "";
+    }
+
+    function latestDrill(agent) {
+      if (!agent || !["executive", "judicial"].includes(agent.role)) return null;
+      return state.tasks.find((task) => {
+        const request = task.request || {};
+        const result = task.result || {};
+        return task.kind === "drill"
+          && task.status === "succeeded"
+          && result.investigation?.report_id
+          && Number(request.replicas) === 0
+          && (agent.role === "judicial" || request.package_id === agent.agent_id);
+      }) || null;
+    }
+
+    function creatableServices() {
+      const covered = new Set(
+        state.agents
+          .filter((agent) => agent.role === "executive")
+          .flatMap((agent) => agent.services || [])
+      );
+      return state.services.filter(
+        (service) => !service.endsWith("/loadgen") && !covered.has(service)
+      );
+    }
+
+    function renderActions() {
+      const agent = selectedAgent();
+      const executive = agent?.role === "executive";
+      const targetReady = Boolean(selectedDrillTarget());
+      const rules = {
+        inspection: executive,
+        drill: ["executive", "legislative"].includes(agent?.role) && targetReady,
+        child_agent: creatableServices().length > 0,
+        evaluation: Boolean(latestDrill(agent))
+      };
+      document.querySelectorAll("[data-action]").forEach((button) => {
+        const enabled = rules[button.dataset.action] && !state.busy;
+        button.disabled = !enabled;
+        if (!enabled && !state.busy) {
+          button.title = button.dataset.action === "child_agent"
+            ? "当前 Namespace 中的业务服务已经有子 Agent"
+            : button.dataset.action === "drill"
+              ? "创建子 Agent 后才能选择演练目标"
+              : "请先在左侧选择适用的 Agent";
+        } else {
+          button.title = "";
+        }
+      });
+    }
+
+    async function loadMessages() {
+      if (!state.selectedAgentId) {
+        state.messages = [];
+        renderMessages();
+        return;
+      }
+      state.messages = await api(
+        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/messages?${query({ context: state.context })}`
+      );
+      renderMessages();
+    }
+
+    async function selectAgent(agentId) {
+      state.selectedAgentId = agentId;
+      renderAgents();
+      renderHeader();
+      renderTarget();
+      renderActions();
+      try {
+        await loadMessages();
+      } catch (error) {
+        state.messages = [];
+        renderMessages();
+        show(error.message, true);
+      }
+    }
+
+    async function refreshWorkspace(preferredAgentId = null) {
+      if (!state.context) return;
+      const namespace = elements.namespace.value.trim() || "default";
+      const contextQuery = query({ context: state.context });
+      const [agents, reports, tasks] = await Promise.all([
+        api(`/api/agents?${contextQuery}`),
+        api(`/api/reports?${contextQuery}`),
+        api(`/api/tasks?${contextQuery}&limit=200`)
+      ]);
+      state.agents = agents;
+      state.reports = reports;
+      state.tasks = tasks;
+      try {
+        const servicePayload = await api(
+          `/api/services?${query({ context: state.context, namespace })}`
+        );
+        state.services = servicePayload.services;
+        elements.connection.textContent = "已连接";
+        elements.connection.classList.remove("failed");
+      } catch (error) {
+        state.services = [];
+        elements.connection.textContent = "连接失败";
+        elements.connection.classList.add("failed");
+        show(`集群已切换, 但服务发现失败: ${error.message}`, true);
+      }
+
+      const desired = preferredAgentId || state.selectedAgentId;
+      state.selectedAgentId = state.agents.some((agent) => agent.agent_id === desired)
+        ? desired
+        : state.agents[0]?.agent_id || null;
+      renderHeader();
+      renderAgents();
+      renderTarget();
+      renderActions();
+      await loadMessages();
+    }
+
+    function taskBody(kind) {
+      const agent = selectedAgent();
+      const namespace = elements.namespace.value.trim() || "default";
+      const base = {
+        kind,
+        context: state.context,
+        namespace,
+        package_id: agent?.role === "executive" ? agent.agent_id : null
+      };
+      if (kind === "inspection") return base;
+      if (kind === "drill") {
+        const target = selectedDrillTarget();
+        if (!target) throw new Error("请先选择演练目标。");
+        return {
+          ...base,
+          package_id: target.packageId,
+          deployment: target.service.split("/").at(-1),
+          replicas: 0
+        };
+      }
+      if (kind === "child_agent") {
+        const services = creatableServices();
+        const domain = services[0]?.split("/").at(-1) || namespace;
+        return {
+          ...base,
+          package_id: null,
+          system_id: `${state.context}/${namespace}`,
+          domain,
+          services
+        };
+      }
+      const drill = latestDrill(agent);
+      if (!drill) throw new Error("没有可复评的故障演练报告。");
+      const request = drill.request || {};
+      return {
+        ...base,
+        package_id: request.package_id,
+        report_id: drill.result.investigation.report_id,
+        expected_root_cause_service_id: `${request.namespace}/${request.deployment}`,
+        expected_fault_type: "deployment_scaled_to_zero"
+      };
+    }
+
+    async function runAction(kind) {
+      const labels = {
+        inspection: "巡检",
+        drill: "故障演练",
+        child_agent: "子 Agent 创建",
+        evaluation: "独立评测"
+      };
+      let preferredAgent = state.selectedAgentId;
+      try {
+        const body = taskBody(kind);
+        setBusy(true);
+        show(`${labels[kind]}任务已发出, 正在等待 Agent 返回结果。`);
+        const task = await api("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        if (kind === "child_agent") preferredAgent = "legislative";
+        if (kind === "evaluation") preferredAgent = "judicial";
+        await refreshWorkspace(preferredAgent);
+        show(`${task.title}已完成, 报告已进入会话记录。`);
+      } catch (error) {
+        show(error.message, true);
+        await refreshWorkspace(preferredAgent).catch(() => {});
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function bootstrap() {
+      try {
+        const payload = await api("/api/clusters");
+        state.clusters = payload.clusters;
+        state.context = payload.default_context
+          || state.clusters.find((cluster) => cluster.active)?.context
+          || state.clusters[0]?.context;
+        elements.cluster.innerHTML = state.clusters.map((cluster) =>
+          `<option value="${escapeHtml(cluster.context)}">${escapeHtml(cluster.context)}${cluster.active ? " · current" : ""}</option>`
+        ).join("");
+        elements.cluster.value = state.context;
+        elements.badge.textContent = `${state.context} / ${elements.namespace.value}`;
+        await refreshWorkspace();
+        show("集群工作台已就绪。");
+      } catch (error) {
+        show(error.message, true);
+        elements.messages.innerHTML = emptyMessage(null);
+      }
+    }
+
+    elements.agents.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-agent-id]");
+      if (button) selectAgent(button.dataset.agentId);
+    });
+    elements.cluster.addEventListener("change", async () => {
+      state.context = elements.cluster.value;
+      state.selectedAgentId = null;
+      elements.connection.textContent = "检测中";
+      elements.connection.classList.remove("failed");
+      show(`正在切换到 ${state.context}...`);
+      try {
+        await refreshWorkspace();
+        show(`已切换到 ${state.context}.`);
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+    elements.namespace.addEventListener("change", async () => {
+      show(`正在读取 ${elements.namespace.value}...`);
+      try {
+        await refreshWorkspace();
+        show(`Namespace 已切换到 ${elements.namespace.value}.`);
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
+    elements.target.addEventListener("change", renderActions);
+    document.querySelectorAll("[data-action]").forEach((button) => {
+      button.addEventListener("click", () => runAction(button.dataset.action));
+    });
+
+    bootstrap();
+  </script>
+</body>
+</html>

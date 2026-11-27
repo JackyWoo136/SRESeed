@@ -197,6 +197,27 @@ def validate_experiment(
 
 
 @app.command()
+def console(
+    host: Annotated[str, typer.Option("--host")] = "127.0.0.1",
+    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = 8787,
+    database: Annotated[Path, typer.Option("--database")] = Path(".sreseed/console.db"),
+    context: Annotated[str, typer.Option("--context")] = "kind-sreseed",
+) -> None:
+    """Open the local console for agents, reports, and sandbox tasks."""
+
+    try:
+        from sreseed.console.app import serve
+    except ImportError as exc:
+        typer.secho(
+            "Console dependencies are missing. Install them with `uv sync --extra server`.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1) from exc
+    serve(database, host=host, port=port, context=context)
+
+
+@app.command()
 def version() -> None:
     """Print the installed SRESeed version."""
 

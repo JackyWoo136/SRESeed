@@ -1,0 +1,789 @@
+"""Operations exposed by the local control console."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+
+from kubernetes import config as kubernetes_config
+
+from sreseed.adapters import (
+    KubernetesDiscoveryAdapter,
+    KubernetesExperimentExecutor,
+    KubernetesObservationTools,
+)
+from sreseed.console.inspection import summarize_service
+from sreseed.console.models import (
+    AgentMessage,
+    AgentView,
+    ClusterView,
+    Overview,
+    PromotionRequest,
+    ReportSummary,
+    TaskKind,
+    TaskRecord,
+    TaskRequest,
+    TaskStatus,
+)
+from sreseed.console.narratives import (
+    child_agent_narrative,
+    evaluation_narrative,
+    inspection_narrative,
+    investigation_narrative,
+    parent_drill_narrative,
+    task_command_narrative,
+)
+from sreseed.control_plane import validate_knowledge_proposals
+from sreseed.domain import (
+    ActionSpec,
+    ActorContext,
+    AgentPackage,
+    Alert,
+    AuthorityPlane,
+    EnvironmentKind,
+    ExperimentSpec,
+    InspectionReport,
+    InvestigationReport,
+    PackageStage,
+    ResourceRef,
+    ScenarioTruth,
+    ServiceHealth,
+    Severity,
+)
+from sreseed.evaluation import DeterministicEvaluator
+from sreseed.knowledge import derive_baseline_claims
+from sreseed.packages import AgentPackageBuilder
+from sreseed.policies import ExperimentPolicyConfig, ExperimentPolicyEngine
+from sreseed.runtime import RCAAgent
+from sreseed.storage import SQLiteRegistry
+
+
+class ConsoleError(RuntimeError):
+    """Raised when a console task cannot be accepted or completed."""
+
+
+class ConsoleService:
+    """Human-initiated tasks that still pass through the governance planes."""
+
+    def __init__(self, registry: SQLiteRegistry, *, context: str = "kind-sreseed") -> None:
+        self.registry = registry
+        self.context = context
+        self._legislative = ActorContext(
+            actor_id="sreseed-builder", plane=AuthorityPlane.LEGISLATIVE
+        )
+        self._executive = ActorContext(actor_id="sreseed-runtime", plane=AuthorityPlane.EXECUTIVE)
+        self._judicial = ActorContext(actor_id="sreseed-evaluator", plane=AuthorityPlane.JUDICIAL)
+        self._human = ActorContext(actor_id="console-operator", plane=AuthorityPlane.HUMAN)
+
+    def list_clusters(self) -> list[ClusterView]:
+        """List kubeconfig contexts without probing or mutating their clusters."""
+
+        try:
+            context_loader = cast(
+                Callable[
+                    [],
+                    tuple[
+                        list[dict[str, Any]] | None,
+                        dict[str, Any] | None,
+                    ],
+                ],
+                kubernetes_config.list_kube_config_contexts,
+            )
+            raw_contexts, raw_active = context_loader()
+            contexts = raw_contexts or []
+            active = raw_active or {}
+        except Exception:
+            contexts = []
+            active = {}
+
+        result = [
+            ClusterView(
+                context=str(item["name"]),
+                cluster=str(item.get("context", {}).get("cluster") or item["name"]),
+                namespace=item.get("context", {}).get("namespace"),
+                active=item["name"] == active.get("name"),
+            )
+            for item in contexts
+        ]
+        if self.context not in {item.context for item in result}:
+            result.append(
+                ClusterView(
+                    context=self.context,
+                    cluster=self.context,
+                    active=not result,
+                )
+            )
+        return sorted(result, key=lambda item: (not item.active, item.context))
+
+    def overview(self, *, context: str | None = None) -> Overview:
+        selected_context = context or self.context
+        agents = self.list_agents(context=selected_context)
+        packages = self._dedicated_packages(selected_context)
+        counts = {stage.value: 0 for stage in PackageStage}
+        for package in packages:
+            counts[package.stage.value] += 1
+        package_ids = {package.package_id for package in packages}
+        reports = [
+            report
+            for _kind, report in self.registry.list_reports(limit=1000)
+            if report.package_id in package_ids
+        ]
+        evaluations = [
+            report
+            for report in self.registry.list_evaluations(limit=1000)
+            if report.package_id in package_ids
+        ]
+        return Overview(
+            agents=agents,
+            package_counts=counts,
+            report_count=len(reports),
+            evaluation_count=len(evaluations),
+            task_count=len(self._tasks_for_context(selected_context, limit=1000)),
+        )
+
+    def list_agents(self, *, context: str | None = None) -> list[AgentView]:
+        selected_context = context or self.context
+        packages = self._dedicated_packages(selected_context)
+        package_ids = {package.package_id for package in packages}
+        evaluations = [
+            report
+            for report in self.registry.list_evaluations(limit=1000)
+            if report.package_id in package_ids
+        ]
+        verdict = evaluations[0].verdict.value if evaluations else "no evaluation yet"
+        agents = [
+            AgentView(
+                agent_id="legislative",
+                role="legislative",
+                name="父 Agent",
+                stage="control-plane",
+                status="active",
+                summary="发现系统、提出假设并注册候选子 Agent。不能自行评测或执行。",
+                cluster_context=selected_context,
+            ),
+            AgentView(
+                agent_id="judicial",
+                role="judicial",
+                name="评测 Agent",
+                stage="control-plane",
+                status=verdict,
+                summary="用隐藏真值和确定性 Oracle 给出 PASS、FAIL 或 REVIEW_REQUIRED。",
+                cluster_context=selected_context,
+            ),
+        ]
+        for package in reversed(packages):
+            agents.append(
+                AgentView(
+                    agent_id=package.package_id,
+                    role="executive",
+                    name=f"{package.domain} 子 Agent",
+                    stage=package.stage.value,
+                    status=package.trust_level.value,
+                    summary=f"{package.system_id} {package.version}",
+                    services=package.service_ids,
+                    cluster_context=selected_context,
+                )
+            )
+        return agents
+
+    def list_records(self, limit: int = 100) -> list[dict[str, Any]]:
+        return [event.model_dump(mode="json") for event in self.registry.list_audit_events(limit)]
+
+    def list_tasks(
+        self,
+        limit: int = 50,
+        *,
+        context: str | None = None,
+        package_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        tasks = self._tasks_for_context(context or self.context, limit=1000)
+        if package_id:
+            tasks = [
+                task
+                for task in tasks
+                if (task.get("request") or {}).get("package_id") == package_id
+                or ((task.get("result") or {}).get("package") or {}).get("package_id") == package_id
+            ]
+        return tasks[:limit]
+
+    def list_report_summaries(
+        self,
+        limit: int = 100,
+        *,
+        context: str | None = None,
+        package_id: str | None = None,
+    ) -> list[ReportSummary]:
+        selected_context = context or self.context
+        package_ids = {
+            package.package_id for package in self._packages_for_context(selected_context)
+        }
+        if package_id:
+            package_ids &= {package_id}
+        summaries: list[ReportSummary] = []
+        for kind, report in self.registry.list_reports(limit=1000):
+            if report.package_id not in package_ids:
+                continue
+            if isinstance(report, InspectionReport):
+                degraded = sum(
+                    1 for finding in report.findings if finding.status is not ServiceHealth.HEALTHY
+                )
+                status = "degraded" if degraded else "healthy"
+                title = report.summary
+                natural_language = inspection_narrative(report)
+            else:
+                selected = report.selected_hypothesis
+                status = selected.fault_type if selected else "undetermined"
+                title = selected.reasoning if selected else "未形成根因结论"
+                natural_language = investigation_narrative(report)
+            summaries.append(
+                ReportSummary(
+                    report_id=report.report_id,
+                    kind=kind,
+                    package_id=report.package_id,
+                    title=title,
+                    status=status,
+                    natural_language=natural_language,
+                    created_at=report.completed_at,
+                )
+            )
+        for evaluation in self.registry.list_evaluations(limit=1000):
+            if evaluation.package_id not in package_ids:
+                continue
+            summaries.append(
+                ReportSummary(
+                    report_id=evaluation.report_id,
+                    kind="evaluation",
+                    package_id=evaluation.package_id,
+                    title=f"确定性评测 {evaluation.verdict.value}",
+                    status=evaluation.verdict.value,
+                    natural_language=evaluation_narrative(evaluation),
+                    created_at=evaluation.generated_at,
+                )
+            )
+        return sorted(summaries, key=lambda item: item.created_at, reverse=True)[:limit]
+
+    def get_report(self, report_id: str) -> dict[str, Any]:
+        stored = self.registry.get_report(report_id)
+        if stored is not None:
+            kind, report = stored
+            narrative = (
+                inspection_narrative(report)
+                if isinstance(report, InspectionReport)
+                else investigation_narrative(report)
+            )
+            return {
+                "kind": kind,
+                "natural_language": narrative,
+                "payload": report.model_dump(mode="json"),
+            }
+        evaluation = self.registry.get_evaluation(report_id)
+        if evaluation is not None:
+            return {
+                "kind": "evaluation",
+                "natural_language": evaluation_narrative(evaluation),
+                "payload": evaluation.model_dump(mode="json"),
+            }
+        raise ConsoleError(f"unknown report {report_id}")
+
+    def list_agent_messages(
+        self,
+        agent_id: str,
+        *,
+        context: str | None = None,
+        limit: int = 200,
+    ) -> list[AgentMessage]:
+        """Build a chat-like timeline from durable tasks and reports."""
+
+        selected_context = context or self.context
+        agents = {item.agent_id: item for item in self.list_agents(context=selected_context)}
+        if agent_id not in agents:
+            raise ConsoleError(f"unknown agent {agent_id} in context {selected_context}")
+
+        messages: list[AgentMessage] = []
+        for task in self._tasks_for_context(selected_context, limit=1000):
+            if self._task_agent_id(task) != agent_id:
+                continue
+            task_id = str(task.get("task_id") or "task")
+            created_at = self._task_timestamp(task)
+            command_at = min(
+                created_at, self._task_output_timestamp(task) - timedelta(microseconds=1)
+            )
+            messages.append(
+                AgentMessage(
+                    message_id=f"{task_id}:command",
+                    agent_id=agent_id,
+                    sender="operator",
+                    kind=str(task.get("kind") or "task"),
+                    title=str(task.get("title") or "人工任务"),
+                    body=task_command_narrative(task),
+                    status=str(task.get("status") or "unknown"),
+                    created_at=command_at,
+                    task_id=task_id,
+                )
+            )
+            if task.get("status") == TaskStatus.FAILED.value:
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{task_id}:error",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind="error",
+                        title="任务未完成",
+                        body=f"任务没有执行成功。原因: {task.get('error') or '未知错误'}",
+                        status="failed",
+                        created_at=created_at,
+                        task_id=task_id,
+                    )
+                )
+            elif task.get("kind") == TaskKind.CHILD_AGENT.value:
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{task_id}:result",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind="child_agent",
+                        title="子 Agent 已创建",
+                        body=child_agent_narrative(task),
+                        status="succeeded",
+                        created_at=self._task_output_timestamp(task),
+                        task_id=task_id,
+                    )
+                )
+
+        if agent_id == "legislative":
+            children = {item.agent_id: item for item in agents.values() if item.role == "executive"}
+            for task in self._tasks_for_context(selected_context, limit=1000):
+                if task.get("kind") != TaskKind.DRILL.value:
+                    continue
+                package_id = str((task.get("request") or {}).get("package_id") or "")
+                child = children.get(package_id)
+                if child is None:
+                    continue
+                task_id = str(task.get("task_id") or "task")
+                created_at = self._task_timestamp(task)
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{task_id}:parent-drill",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind="drill",
+                        title="演练已交给子 Agent",
+                        body=parent_drill_narrative(task, child_name=child.name),
+                        status=str(task.get("status") or "unknown"),
+                        created_at=created_at,
+                        task_id=task_id,
+                    )
+                )
+
+        if agent_id not in {"legislative", "judicial"}:
+            for kind, report in self.registry.list_reports(limit=1000):
+                if report.package_id != agent_id:
+                    continue
+                if isinstance(report, InspectionReport):
+                    title = "巡检报告"
+                    body = inspection_narrative(report)
+                    status = (
+                        "degraded"
+                        if any(
+                            finding.status is not ServiceHealth.HEALTHY
+                            for finding in report.findings
+                        )
+                        else "healthy"
+                    )
+                else:
+                    title = "故障调查报告"
+                    body = investigation_narrative(report)
+                    status = (
+                        report.selected_hypothesis.fault_type
+                        if report.selected_hypothesis
+                        else "undetermined"
+                    )
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{report.report_id}:report",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind=kind,
+                        title=title,
+                        body=body,
+                        status=status,
+                        created_at=report.completed_at,
+                        report_id=report.report_id,
+                    )
+                )
+
+        if agent_id == "judicial":
+            package_ids = {
+                package.package_id for package in self._packages_for_context(selected_context)
+            }
+            for evaluation in self.registry.list_evaluations(limit=1000):
+                if evaluation.package_id not in package_ids:
+                    continue
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{evaluation.report_id}:evaluation",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind="evaluation",
+                        title="独立评测报告",
+                        body=evaluation_narrative(evaluation),
+                        status=evaluation.verdict.value,
+                        created_at=evaluation.generated_at,
+                        report_id=evaluation.report_id,
+                    )
+                )
+
+        return sorted(
+            messages,
+            key=lambda item: (item.created_at, item.message_id),
+        )[-limit:]
+
+    def list_services(self, namespace: str, *, context: str | None = None) -> list[str]:
+        try:
+            profile = KubernetesDiscoveryAdapter(context=context or self.context).discover(
+                system_id="console-discovery",
+                environment=EnvironmentKind.LOCAL,
+                namespaces=[namespace],
+            )
+        except Exception as exc:
+            raise ConsoleError(f"could not discover {namespace}: {exc}") from exc
+        return [service.service_id for service in profile.services]
+
+    def run_task(self, request: TaskRequest) -> TaskRecord:
+        context = request.context or self.context
+        started_at = datetime.now(UTC)
+        try:
+            result = self._dispatch(request, context)
+            record = TaskRecord(
+                kind=request.kind,
+                status=TaskStatus.SUCCEEDED,
+                title=self._title(request),
+                request=request.model_dump(mode="json"),
+                result=result,
+                created_at=started_at,
+            )
+        except Exception as exc:
+            record = TaskRecord(
+                kind=request.kind,
+                status=TaskStatus.FAILED,
+                title=self._title(request),
+                request=request.model_dump(mode="json"),
+                error=str(exc),
+                created_at=started_at,
+            )
+            self.registry.save_task(self._human, record)
+            raise ConsoleError(str(exc)) from exc
+        self.registry.save_task(self._human, record)
+        return record
+
+    def promote(self, request: PromotionRequest) -> dict[str, Any]:
+        stage = PackageStage(request.to_stage)
+        if stage is PackageStage.SHADOW:
+            actor = self._judicial
+            approved_by = None
+        else:
+            if not request.approved_by:
+                raise ConsoleError("production promotion requires approved_by")
+            actor = ActorContext(actor_id=request.approved_by, plane=AuthorityPlane.HUMAN)
+            approved_by = request.approved_by
+        record = self.registry.promote(
+            actor,
+            package_id=request.package_id,
+            report_id=request.report_id,
+            to_stage=stage,
+            approved_by=approved_by,
+        )
+        return record.model_dump(mode="json")
+
+    def _dispatch(self, request: TaskRequest, context: str) -> dict[str, Any]:
+        if request.kind is TaskKind.INSPECTION:
+            return self._inspect(request, context)
+        if request.kind is TaskKind.DRILL:
+            return self._drill(request, context)
+        if request.kind is TaskKind.CHILD_AGENT:
+            return self._create_child(request, context)
+        return self._evaluate(request)
+
+    def _inspect(self, request: TaskRequest, context: str) -> dict[str, Any]:
+        package = self._require_package(request.package_id)
+        observations = []
+        findings = []
+        tools = KubernetesObservationTools(package, context=context)
+        for service_id in package.service_ids:
+            namespace = service_id.split("/", maxsplit=1)[0]
+            if namespace != request.namespace:
+                continue
+            scoped = [
+                *tools.inspect_workloads(namespace=namespace, service_id=service_id),
+                *tools.inspect_services(namespace=namespace, service_id=service_id),
+            ]
+            observations.extend(scoped)
+            findings.append(summarize_service(service_id, scoped))
+        if not findings:
+            raise ConsoleError(f"package has no services in namespace {request.namespace}")
+        degraded = [
+            item.service_id for item in findings if item.status is not ServiceHealth.HEALTHY
+        ]
+        summary = (
+            "巡检发现异常: " + ", ".join(degraded)
+            if degraded
+            else f"巡检通过: {len(findings)} 个服务状态正常。"
+        )
+        report = InspectionReport(
+            package_id=package.package_id,
+            namespace=request.namespace,
+            findings=findings,
+            observations=observations,
+            summary=summary,
+        )
+        self.registry.save_report(self._executive, report)
+        return {"report": report.model_dump(mode="json")}
+
+    def _drill(self, request: TaskRequest, context: str) -> dict[str, Any]:
+        if not request.deployment or request.replicas is None:
+            raise ConsoleError("a drill requires deployment and replicas")
+        package = self._require_package(request.package_id)
+        target_service = f"{request.namespace}/{request.deployment}"
+        if target_service not in package.service_ids:
+            raise ConsoleError(f"{target_service} is outside the child agent scope")
+        target = ResourceRef(
+            api_version="apps/v1",
+            kind="Deployment",
+            name=request.deployment,
+            namespace=request.namespace,
+        )
+        experiment = ExperimentSpec(
+            system_id=package.system_id,
+            hypothesis_claim_id="console_drill",
+            environment=EnvironmentKind.LOCAL,
+            namespace_scope=[request.namespace],
+            actions=[
+                ActionSpec(
+                    action="kubernetes.scale_deployment",
+                    target=target,
+                    parameters={"replicas": request.replicas},
+                )
+            ],
+            expected_observations=[f"{request.deployment} reaches {request.replicas} replicas."],
+            invariants=["Only the selected sandbox Deployment may change."],
+            ttl_seconds=180,
+            stop_conditions=["Stop if the sandbox label is missing."],
+            cleanup_actions=[
+                ActionSpec(
+                    action="kubernetes.scale_deployment",
+                    target=target,
+                    parameters={"replicas": request.replicas},
+                )
+            ],
+        )
+        policy = ExperimentPolicyEngine(
+            ExperimentPolicyConfig(
+                allowed_namespaces={request.namespace},
+                allowed_actions={"kubernetes.scale_deployment"},
+                max_ttl_seconds=300,
+            )
+        )
+        executor = KubernetesExperimentExecutor(policy, context=context)
+        alert_service = next(
+            (service_id for service_id in package.service_ids if service_id != target_service),
+            target_service,
+        )
+        original_replicas = request.replicas
+        with executor.running(experiment) as applied:
+            original_replicas = next(iter(applied.before_replicas.values()), original_replicas)
+            executor.wait_for_replicas(
+                namespace=request.namespace,
+                deployment=request.deployment,
+                desired=request.replicas,
+            )
+            alert = Alert(
+                title=f"Drill alert for {request.deployment}",
+                description="A sandbox deployment was scaled by a console drill.",
+                severity=Severity.CRITICAL,
+                namespace=request.namespace,
+                service_id=alert_service,
+            )
+            investigation = RCAAgent(
+                tools=KubernetesObservationTools(package, context=context)
+            ).run(package=package, alert=alert)
+        executor.wait_for_replicas(
+            namespace=request.namespace,
+            deployment=request.deployment,
+            desired=original_replicas,
+        )
+        self.registry.save_report(self._executive, investigation)
+        result: dict[str, Any] = {
+            "experiment_id": experiment.experiment_id,
+            "restored_replicas": original_replicas,
+            "investigation": investigation.model_dump(mode="json"),
+        }
+        if request.replicas != 0:
+            result["note"] = (
+                "副本数不是 0。当前确定性 Oracle 不把这次演练判成已验证故障。"
+                "调查报告已保存。可以在手动评测里提供隐藏真值。"
+            )
+            return result
+        evaluation = DeterministicEvaluator().evaluate(
+            package=package,
+            investigation=investigation,
+            truth=ScenarioTruth(
+                scenario_id=f"console-drill-{request.deployment}-0",
+                expected_root_cause_service_id=target_service,
+                expected_fault_type="deployment_scaled_to_zero",
+                minimum_confidence=request.minimum_confidence,
+            ),
+        )
+        self.registry.save_evaluation(self._judicial, evaluation)
+        result["evaluation"] = evaluation.model_dump(mode="json")
+        return result
+
+    def _create_child(self, request: TaskRequest, context: str) -> dict[str, Any]:
+        if not request.services:
+            raise ConsoleError("creating a child agent requires at least one service")
+        version = "0.1.0-ui" + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+        profile = KubernetesDiscoveryAdapter(context=context).discover(
+            system_id=request.system_id,
+            environment=EnvironmentKind.LOCAL,
+            namespaces=[request.namespace],
+        )
+        claims = derive_baseline_claims(profile)
+        validate_knowledge_proposals(profile, claims, [])
+        self.registry.save_profile(self._legislative, profile)
+        self.registry.save_claims(self._legislative, claims)
+        builder = AgentPackageBuilder()
+        used_domains: set[str] = set()
+        packages = []
+        for service_id in request.services:
+            domain = self._dedicated_domain(service_id, used_domains)
+            package = builder.build(
+                profile=profile,
+                claims=claims,
+                domain=domain,
+                service_ids=[service_id],
+                version=version,
+            )
+            self.registry.save_candidate(self._legislative, package)
+            packages.append(package.model_dump(mode="json"))
+        return {"package": packages[0], "packages": packages}
+
+    def _evaluate(self, request: TaskRequest) -> dict[str, Any]:
+        package = self._require_package(request.package_id)
+        if not request.report_id:
+            raise ConsoleError("evaluation requires an investigation report")
+        if not request.expected_root_cause_service_id or not request.expected_fault_type:
+            raise ConsoleError("evaluation requires the hidden root cause and fault type")
+        stored = self.registry.get_report(request.report_id)
+        if stored is None or not isinstance(stored[1], InvestigationReport):
+            raise ConsoleError("evaluation can only grade a stored investigation")
+        evaluation = DeterministicEvaluator().evaluate(
+            package=package,
+            investigation=stored[1],
+            truth=ScenarioTruth(
+                scenario_id=f"console-replay-{request.report_id}",
+                expected_root_cause_service_id=request.expected_root_cause_service_id,
+                expected_fault_type=request.expected_fault_type,
+                minimum_confidence=request.minimum_confidence,
+            ),
+        )
+        self.registry.save_evaluation(self._judicial, evaluation)
+        return {"evaluation": evaluation.model_dump(mode="json")}
+
+    def _dedicated_packages(self, context: str) -> list[AgentPackage]:
+        return [
+            package
+            for package in self._packages_for_context(context)
+            if package.stage is not PackageStage.RETIRED and len(package.service_ids) == 1
+        ]
+
+    @staticmethod
+    def _dedicated_domain(service_id: str, used_domains: set[str]) -> str:
+        name = service_id.rsplit("/", maxsplit=1)[-1]
+        domain = name if name not in used_domains else service_id.replace("/", "-")
+        used_domains.add(domain)
+        return domain
+
+    def _packages_for_context(self, context: str) -> list[AgentPackage]:
+        package_contexts = self._package_contexts()
+        return [
+            package
+            for package in self.registry.list_packages()
+            if package_contexts.get(package.package_id, self.context) == context
+        ]
+
+    def _package_contexts(self) -> dict[str, str]:
+        contexts: dict[str, str] = {}
+        for task in self.registry.list_tasks(limit=10_000):
+            if task.get("kind") != TaskKind.CHILD_AGENT.value:
+                continue
+            result = task.get("result") or {}
+            created = list(result.get("packages") or [])
+            if not created and result.get("package"):
+                created = [result["package"]]
+            request = task.get("request") or {}
+            task_context = str(request.get("context") or self.context)
+            for package in created:
+                package_id = package.get("package_id")
+                if not package_id or package_id in contexts:
+                    continue
+                contexts[str(package_id)] = task_context
+        return contexts
+
+    def _tasks_for_context(self, context: str, *, limit: int) -> list[dict[str, Any]]:
+        tasks = self.registry.list_tasks(limit=limit)
+        return [
+            task
+            for task in tasks
+            if str((task.get("request") or {}).get("context") or self.context) == context
+        ]
+
+    @staticmethod
+    def _task_agent_id(task: dict[str, Any]) -> str | None:
+        kind = task.get("kind")
+        if kind == TaskKind.CHILD_AGENT.value:
+            return "legislative"
+        if kind == TaskKind.EVALUATION.value:
+            return "judicial"
+        package_id = (task.get("request") or {}).get("package_id")
+        return str(package_id) if package_id else None
+
+    @staticmethod
+    def _parse_timestamp(value: Any) -> datetime:
+        if isinstance(value, datetime):
+            return value
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+    def _task_timestamp(self, task: dict[str, Any]) -> datetime:
+        return self._parse_timestamp(task.get("created_at"))
+
+    def _task_output_timestamp(self, task: dict[str, Any]) -> datetime:
+        result = task.get("result") or {}
+        candidates = [
+            (result.get("report") or {}).get("completed_at"),
+            (result.get("investigation") or {}).get("completed_at"),
+            (result.get("evaluation") or {}).get("generated_at"),
+            (result.get("package") or {}).get("created_at"),
+        ]
+        for candidate in candidates:
+            if candidate:
+                return self._parse_timestamp(candidate)
+        return self._task_timestamp(task)
+
+    def _require_package(self, package_id: str | None) -> AgentPackage:
+        if not package_id:
+            raise ConsoleError("this task requires a child agent package")
+        package = self.registry.get_package(package_id)
+        if package is None:
+            raise ConsoleError(f"unknown package {package_id}")
+        return package
+
+    @staticmethod
+    def _title(request: TaskRequest) -> str:
+        titles = {
+            TaskKind.INSPECTION: "手动巡检",
+            TaskKind.DRILL: "故障演练",
+            TaskKind.CHILD_AGENT: "创建子 Agent",
+            TaskKind.EVALUATION: "手动评测",
+        }
+        return titles[request.kind]

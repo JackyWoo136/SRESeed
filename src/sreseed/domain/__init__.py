@@ -10,10 +10,13 @@ from sreseed.domain.governance import (
 from sreseed.domain.incidents import (
     Alert,
     DiagnosticHypothesis,
+    InspectionFinding,
+    InspectionReport,
     InvestigationAction,
     InvestigationReport,
     InvestigationStep,
     Observation,
+    ServiceHealth,
     Severity,
 )
 from sreseed.domain.models import (
@@ -53,6 +56,8 @@ __all__ = [
     "Evidence",
     "EvidenceKind",
     "ExperimentSpec",
+    "InspectionFinding",
+    "InspectionReport",
     "InvestigationAction",
     "InvestigationReport",
     "InvestigationStep",
@@ -62,6 +67,7 @@ __all__ = [
     "PromotionRecord",
     "ResourceRef",
     "ScenarioTruth",
+    "ServiceHealth",
     "ServiceNode",
     "ServiceObjective",
     "Severity",

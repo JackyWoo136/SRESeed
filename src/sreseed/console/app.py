@@ -1,0 +1,135 @@
+"""FastAPI application for the local SRESeed console."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from sreseed.console.models import PromotionRequest, TaskRequest
+from sreseed.console.service import ConsoleError, ConsoleService
+from sreseed.policies import PolicyViolationError
+from sreseed.storage import AuthorizationError, RegistryError
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def create_app(service: ConsoleService) -> FastAPI:
+    """Build the console API and serve its single-page interface."""
+
+    app = FastAPI(title="SRESeed Console", docs_url="/api/docs")
+    app.state.service = service
+
+    @app.exception_handler(ConsoleError)
+    async def handle_console_error(_request: Request, exc: ConsoleError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(RegistryError)
+    async def handle_registry_error(_request: Request, exc: RegistryError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(AuthorizationError)
+    async def handle_authorization_error(
+        _request: Request,
+        exc: AuthorizationError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+    @app.exception_handler(PolicyViolationError)
+    async def handle_policy_error(_request: Request, exc: PolicyViolationError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.get("/api/clusters")
+    def clusters() -> Any:
+        return {
+            "default_context": service.context,
+            "clusters": [item.model_dump(mode="json") for item in service.list_clusters()],
+        }
+
+    @app.get("/api/overview")
+    def overview(context: str | None = None) -> Any:
+        return service.overview(context=context).model_dump(mode="json")
+
+    @app.get("/api/agents")
+    def agents(context: str | None = None) -> Any:
+        return [item.model_dump(mode="json") for item in service.list_agents(context=context)]
+
+    @app.get("/api/agents/{agent_id}/messages")
+    def agent_messages(
+        agent_id: str,
+        context: str | None = None,
+        limit: int = 200,
+    ) -> Any:
+        return [
+            item.model_dump(mode="json")
+            for item in service.list_agent_messages(agent_id, context=context, limit=limit)
+        ]
+
+    @app.get("/api/records")
+    def records(limit: int = 100) -> Any:
+        return service.list_records(limit)
+
+    @app.get("/api/reports")
+    def reports(
+        limit: int = 100,
+        context: str | None = None,
+        package_id: str | None = None,
+    ) -> Any:
+        return [
+            item.model_dump(mode="json")
+            for item in service.list_report_summaries(
+                limit,
+                context=context,
+                package_id=package_id,
+            )
+        ]
+
+    @app.get("/api/reports/{report_id}")
+    def report(report_id: str) -> Any:
+        return service.get_report(report_id)
+
+    @app.get("/api/tasks")
+    def tasks(
+        limit: int = 50,
+        context: str | None = None,
+        package_id: str | None = None,
+    ) -> Any:
+        return service.list_tasks(limit, context=context, package_id=package_id)
+
+    @app.get("/api/services")
+    def services(namespace: str = "sreseed-demo", context: str | None = None) -> Any:
+        return {
+            "namespace": namespace,
+            "context": context or service.context,
+            "services": service.list_services(namespace, context=context),
+        }
+
+    @app.post("/api/tasks")
+    def create_task(request: TaskRequest) -> Any:
+        return service.run_task(request).model_dump(mode="json")
+
+    @app.post("/api/promotions")
+    def promote(request: PromotionRequest) -> Any:
+        return service.promote(request)
+
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
+
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(_STATIC_DIR / "index.html")
+
+    return app
+
+
+def serve(database: Path, *, host: str, port: int, context: str) -> None:
+    """Start the console against a SQLite registry and Kubernetes context."""
+
+    import uvicorn
+
+    from sreseed.storage import SQLiteRegistry
+
+    application = create_app(ConsoleService(SQLiteRegistry(database), context=context))
+    uvicorn.run(application, host=host, port=port)
