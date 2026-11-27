@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from sreseed.settings import find_config_file, load_settings, render_manifest, shell_exports
+from sreseed.settings import (
+    find_config_file,
+    load_settings,
+    render_manifest,
+    resolve_llm_api_key,
+    shell_exports,
+)
 
 _OVERRIDE_ENV = (
     "SRESEED_CONFIG",
@@ -19,6 +25,8 @@ _OVERRIDE_ENV = (
     "SRESEED_GRAFANA_ADMIN_PASSWORD",
     "SRESEED_MODEL",
     "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "DEEPSEEK_API_KEY",
     "SRESEED_CLUSTER_DATABASE",
     "SRESEED_E2E_DATABASE",
 )
@@ -48,7 +56,6 @@ def test_example_config_is_sanitized(project_root: Path, monkeypatch) -> None:
     assert "sreseed-monitoring" not in text
     assert "/Users/" not in text
     assert "sk-" not in text
-    assert "api_key" not in text
 
     monkeypatch.setenv("SRESEED_CONFIG", str(example))
     loaded = load_settings()
@@ -56,8 +63,9 @@ def test_example_config_is_sanitized(project_root: Path, monkeypatch) -> None:
     assert loaded.cluster.context == "kind-example"
     assert loaded.cluster.demo_namespace == "example-demo"
     assert loaded.monitoring.grafana_admin_password == "change-me"
-    assert loaded.llm.model == "your-model-name"
-    assert loaded.llm.base_url == "https://example.invalid/v1"
+    assert loaded.llm.model == "deepseek-flash"
+    assert loaded.llm.base_url == "https://api.deepseek.com"
+    assert loaded.llm.api_key == "your-api-key"
     assert loaded.console.database == ".data/console.db"
 
 
@@ -67,6 +75,21 @@ def test_environment_overrides_config(monkeypatch) -> None:
     settings = load_settings()
     assert settings.cluster.context == "kind-override"
     assert settings.console.port == 9898
+
+
+def test_api_key_prefers_environment_over_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "from-environment")
+    assert resolve_llm_api_key() == "from-environment"
+    assert resolve_llm_api_key("explicit-key") == "explicit-key"
+
+
+def test_shell_export_omits_secrets() -> None:
+    settings = load_settings().model_copy(deep=True)
+    settings.llm.api_key = "sk-example"
+    text = shell_exports(settings)
+    assert "sk-example" not in text
+    assert "DEEPSEEK_API_KEY" not in text
+    assert "SRESEED_GRAFANA_ADMIN_PASSWORD" not in text
 
 
 def test_shell_export_omits_grafana_password() -> None:

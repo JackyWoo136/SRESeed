@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,7 +10,7 @@ from pydantic import Field
 
 from sreseed.domain import ClaimStatus, KnowledgeClaim, SystemProfile
 from sreseed.domain.models import StrictModel
-from sreseed.settings import load_settings
+from sreseed.settings import load_settings, resolve_llm_api_key
 
 
 class LLMPlannerUnavailableError(RuntimeError):
@@ -46,9 +45,11 @@ class LLMKnowledgePlanner:
                 "install the optional LLM integration with `uv sync --extra llm`"
             ) from exc
 
-        resolved_key = api_key or os.getenv("OPENAI_API_KEY")
+        resolved_key = resolve_llm_api_key(api_key)
         if not resolved_key:
-            raise LLMPlannerUnavailableError("OPENAI_API_KEY is required for LLM planning")
+            raise LLMPlannerUnavailableError(
+                "set llm.api_key in conf/config.yaml or export DEEPSEEK_API_KEY"
+            )
 
         settings = load_settings()
         kwargs: dict[str, Any] = {

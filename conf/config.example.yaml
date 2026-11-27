@@ -1,6 +1,7 @@
 # Sanitized template. Copy to conf/config.yaml and replace every placeholder.
 # Do not put API keys, passwords, home directories, or private hostnames in this file.
-# Provide the model credential only through the OPENAI_API_KEY environment variable.
+# Put the model credential in llm.api_key after copying this file.
+# DEEPSEEK_API_KEY or OPENAI_API_KEY overrides that value. Do not commit a real key.
 cluster:
   name: example
   context: kind-example
@@ -20,8 +21,9 @@ monitoring:
   grafana_admin_password: change-me
 
 llm:
-  model: your-model-name
-  base_url: https://example.invalid/v1
+  model: deepseek-flash
+  base_url: https://api.deepseek.com
+  api_key: your-api-key
 
 runtime:
   docker_config: deploy/kind/docker

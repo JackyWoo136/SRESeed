@@ -193,13 +193,13 @@ SRESeed 不把另一个 LLM 当作绝对正确的最终评委。评测按照可�
 uv sync --group dev
 ```
 
-启用可选的 OpenAI 兼容 LLM 规划器：
+启用可选的 DeepSeek 兼容 LLM 规划器：
 
 ```bash
 uv sync --group dev --extra llm
-export OPENAI_API_KEY=...
-export SRESEED_MODEL=...
 ```
+
+在 `conf/config.yaml` 的 `llm.api_key` 填入密钥。模型名使用 `deepseek-flash`，`base_url` 使用 `https://api.deepseek.com`。环境变量 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY` 会覆盖文件中的密钥。
 
 ### 运行离线演示
 
@@ -352,7 +352,7 @@ bash scripts/kind-down.sh
 
 本地沙箱配置集中在 `conf/config.yaml`：集群名、kubeconfig context、Namespace、控制台地址、数据库路径、监控端口、Grafana 管理口令和模型名。命令行参数和环境变量优先于文件。`scripts/kind-up.sh` 会在应用 Grafana 清单时把口令占位符替换成这份配置，清单本身不保存口令。
 
-`conf/config.example.yaml` 是脱敏模板。集群名、Namespace、口令、数据库路径和模型地址都是占位符。换环境或对外分享时复制这份文件，不要写入真实口令、API Key、家目录或内网地址。模型密钥只通过环境变量 `OPENAI_API_KEY` 提供。
+`conf/config.example.yaml` 是脱敏模板。集群名、Namespace、口令、数据库路径、模型地址和 API Key 都是占位符。换环境或对外分享时复制这份文件，不要写入真实口令、API Key、家目录或内网地址。本地密钥写在已被忽略的 `conf/config.yaml` 里。
 
 ### 为什么选择 kind
 

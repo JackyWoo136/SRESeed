@@ -35,8 +35,9 @@ class MonitoringSettings(StrictModel):
 
 
 class LlmSettings(StrictModel):
-    model: str = "gpt-4.1-mini"
-    base_url: str = ""
+    model: str = "deepseek-flash"
+    base_url: str = "https://api.deepseek.com"
+    api_key: str = ""
 
 
 class RuntimeSettings(StrictModel):
@@ -136,6 +137,18 @@ def load_settings() -> AppSettings:
         if env_value:
             merged.setdefault(section, {})[key] = env_value
     return AppSettings.model_validate(merged)
+
+
+def resolve_llm_api_key(explicit: str | None = None) -> str:
+    """Resolve the model key from an argument, then the environment, then conf/config.yaml."""
+
+    if explicit:
+        return explicit
+    for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
+        env_value = os.getenv(name)
+        if env_value:
+            return env_value
+    return load_settings().llm.api_key
 
 
 def shell_exports(settings: AppSettings | None = None) -> str:

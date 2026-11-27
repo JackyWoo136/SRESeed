@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Sequence
 from typing import Any
 
 from sreseed.domain import AgentPackage, Alert, InvestigationStep, Observation
-from sreseed.settings import load_settings
+from sreseed.settings import load_settings, resolve_llm_api_key
 
 
 class LLMRuntimeUnavailableError(RuntimeError):
@@ -31,9 +30,11 @@ class LLMInvestigationPlanner:
             raise LLMRuntimeUnavailableError(
                 "install the optional LLM integration with `uv sync --extra llm`"
             ) from exc
-        resolved_key = api_key or os.getenv("OPENAI_API_KEY")
+        resolved_key = resolve_llm_api_key(api_key)
         if not resolved_key:
-            raise LLMRuntimeUnavailableError("OPENAI_API_KEY is required for LLM RCA")
+            raise LLMRuntimeUnavailableError(
+                "set llm.api_key in conf/config.yaml or export DEEPSEEK_API_KEY"
+            )
 
         settings = load_settings()
         kwargs: dict[str, Any] = {
