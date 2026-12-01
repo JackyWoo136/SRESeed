@@ -62,6 +62,8 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert 'id="conversation-select"' in page.text
     assert 'id="new-conversation"' in page.text
     assert "function renderMarkdown" in page.text
+    assert "function renderExecutionTrace" in page.text
+    assert 'class="execution-trace"' in page.text
     assert 'class="bubble markdown-body"' in page.text
     assert 'data-schedule-mode="hourly"' in page.text
     assert 'data-schedule-mode="cron"' in page.text

@@ -221,6 +221,7 @@
       background: var(--chat);
     }
     .chat-header {
+      min-width: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -347,6 +348,140 @@
       border-color: rgba(43, 130, 28, .12);
       border-radius: 13px 4px 13px 13px;
       box-shadow: 0 3px 10px rgba(53, 140, 47, .08);
+    }
+    .execution-trace {
+      margin: 0 0 9px;
+      overflow: hidden;
+      color: #5f6872;
+      background: rgba(255, 255, 255, .72);
+      border: 1px solid rgba(66, 79, 71, .1);
+      border-radius: 10px;
+      font-size: 12px;
+    }
+    .execution-trace summary {
+      min-height: 38px;
+      padding: 8px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      list-style: none;
+      cursor: pointer;
+      user-select: none;
+    }
+    .execution-trace summary::-webkit-details-marker { display: none; }
+    .execution-trace summary::after {
+      content: "›";
+      color: #929aa2;
+      font-size: 18px;
+      line-height: 1;
+      transform: rotate(90deg);
+      transition: transform .15s;
+    }
+    .execution-trace[open] summary::after { transform: rotate(270deg); }
+    .trace-summary-main {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: #4e5963;
+      font-weight: 650;
+    }
+    .trace-summary-icon {
+      width: 20px;
+      height: 20px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      color: #48745d;
+      background: #e9f5ee;
+      border-radius: 6px;
+      font-size: 11px;
+    }
+    .trace-summary-meta {
+      margin-left: auto;
+      color: #8b939b;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .trace-events {
+      padding: 2px 11px 10px;
+      border-top: 1px solid rgba(66, 79, 71, .08);
+    }
+    .trace-event {
+      position: relative;
+      padding: 10px 0 2px 30px;
+    }
+    .trace-event + .trace-event {
+      margin-top: 4px;
+      border-top: 1px dashed rgba(66, 79, 71, .11);
+    }
+    .trace-marker {
+      position: absolute;
+      top: 10px;
+      left: 0;
+      width: 21px;
+      height: 21px;
+      display: grid;
+      place-items: center;
+      color: #557064;
+      background: #edf2ef;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 750;
+    }
+    .trace-event.tool .trace-marker { color: #4565a1; background: #edf2fb; }
+    .trace-event.failed .trace-marker { color: #a64f48; background: #faecea; }
+    .trace-event-head {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .trace-event-title {
+      min-width: 0;
+      overflow: hidden;
+      color: #424a52;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .trace-event-state {
+      padding: 1px 5px;
+      color: #4d7b62;
+      background: #e9f5ee;
+      border-radius: 999px;
+      font-size: 9px;
+      white-space: nowrap;
+    }
+    .trace-event.failed .trace-event-state {
+      color: #a64f48;
+      background: #faecea;
+    }
+    .trace-event-time {
+      margin-left: auto;
+      color: #99a0a7;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .trace-event-summary {
+      margin: 4px 0 0;
+      color: #737b84;
+      line-height: 1.55;
+      white-space: normal;
+    }
+    .trace-arguments {
+      margin: 6px 0 0;
+      padding: 6px 8px;
+      overflow-x: auto;
+      color: #66717c;
+      background: rgba(31, 35, 41, .045);
+      border-radius: 6px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 10px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     .markdown-body { white-space: normal; }
     .markdown-body > :first-child { margin-top: 0; }
@@ -1265,17 +1400,23 @@
 
     function renderConversationControls() {
       const agent = selectedAgent();
-      if (!agent || !state.conversations.length) {
+      if (!agent) {
         elements.conversationSelect.innerHTML =
-          `<option value="">${agent ? "暂无历史对话" : "请先选择 Agent"}</option>`;
+          "<option value=''>请先选择 Agent</option>";
       } else {
-        elements.conversationSelect.innerHTML = state.conversations.map((conversation) => {
+        const historyOptions = state.conversations.map((conversation) => {
           const count = Number(conversation.message_count) || 0;
           const label =
             `${conversation.title} · ${count} 条 · ${formatTime(conversation.updated_at)}`;
           return `<option value="${escapeHtml(conversation.conversation_id)}">` +
             `${escapeHtml(label)}</option>`;
         }).join("");
+        const draftOption = state.selectedConversationId
+          ? ""
+          : "<option value=''>新对话（尚未发送）</option>";
+        elements.conversationSelect.innerHTML =
+          draftOption + historyOptions ||
+          "<option value=''>暂无历史对话</option>";
       }
       elements.conversationSelect.value = state.selectedConversationId || "";
       elements.conversationSelect.disabled =
@@ -1297,6 +1438,74 @@
       `;
     }
 
+    function formatTraceDuration(milliseconds) {
+      const value = Math.max(0, Number(milliseconds) || 0);
+      if (value < 1000) return `${Math.round(value)} ms`;
+      return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} s`;
+    }
+
+    function renderExecutionTrace(rawTrace) {
+      const trace = Array.isArray(rawTrace) ? rawTrace : [];
+      if (!trace.length) return "";
+      const rounds = Math.max(...trace.map((event) => Number(event.round) || 1));
+      const toolCount = trace.filter((event) => event.kind === "tool").length;
+      const duration = trace.reduce(
+        (total, event) => total + (Number(event.duration_ms) || 0),
+        0
+      );
+      const meta = [
+        `${rounds} 轮`,
+        toolCount ? `${toolCount} 次函数调用` : "未调用函数",
+        formatTraceDuration(duration)
+      ].join(" · ");
+      const events = trace.map((event) => {
+        const kind = event.kind === "tool" ? "tool" : "analysis";
+        const status = event.status === "failed"
+          ? "failed"
+          : event.status === "succeeded"
+            ? "succeeded"
+            : "completed";
+        const marker = status === "failed" ? "!" : kind === "tool" ? "ƒ" : "思";
+        const statusLabel = status === "failed"
+          ? "失败"
+          : kind === "tool"
+            ? "成功"
+            : "完成";
+        const argumentsValue =
+          kind === "tool"
+          && event.arguments
+          && Object.keys(event.arguments).length
+            ? `<pre class="trace-arguments">${escapeHtml(
+                JSON.stringify(event.arguments, null, 2)
+              )}</pre>`
+            : "";
+        return `
+          <div class="trace-event ${kind} ${status}">
+            <span class="trace-marker">${marker}</span>
+            <div class="trace-event-head">
+              <span class="trace-event-title">${escapeHtml(event.title)}</span>
+              <span class="trace-event-state">${statusLabel}</span>
+              <span class="trace-event-time">${formatTraceDuration(event.duration_ms)}</span>
+            </div>
+            <p class="trace-event-summary">${escapeHtml(event.summary)}</p>
+            ${argumentsValue}
+          </div>
+        `;
+      }).join("");
+      return `
+        <details class="execution-trace">
+          <summary>
+            <span class="trace-summary-main">
+              <span class="trace-summary-icon">✦</span>
+              <span>思考与函数调用</span>
+            </span>
+            <span class="trace-summary-meta">${escapeHtml(meta)}</span>
+          </summary>
+          <div class="trace-events">${events}</div>
+        </details>
+      `;
+    }
+
     function renderMessages() {
       const agent = selectedAgent();
       if (!state.messages.length) {
@@ -1307,11 +1516,13 @@
         const operator = message.sender === "operator";
         const avatar = operator ? "我" : initials(agent);
         const metaName = operator ? "控制台操作员" : agent?.name || "Agent";
+        const executionTrace = operator ? "" : renderExecutionTrace(message.trace);
         return `
           <article class="message-row ${operator ? "operator" : "agent"}">
             <span class="avatar ${operator ? "" : avatarClass(agent)}">${escapeHtml(avatar)}</span>
             <div class="bubble-wrap">
               <div class="message-meta">${escapeHtml(metaName)} · ${escapeHtml(formatTime(message.created_at))}</div>
+              ${executionTrace}
               <div class="bubble markdown-body">${renderMarkdown(message.content)}</div>
             </div>
           </article>
@@ -1507,9 +1718,33 @@
       renderMessages();
     }
 
-    async function startNewConversation(announce = true) {
+    function startNewConversation(announce = true) {
       const agent = selectedAgent();
-      if (!agent || state.chatBusy || state.conversationBusy) return null;
+      if (!agent || state.chatBusy || state.conversationBusy) return false;
+      const alreadyDrafting =
+        !state.selectedConversationId && !state.messages.length;
+      state.selectedConversationId = null;
+      state.messages = [];
+      renderMessages();
+      renderChatComposer();
+      elements.chatInput.focus();
+      if (announce) {
+        show(alreadyDrafting
+          ? "当前已经是尚未发送的新对话。"
+          : `已为 ${agent.name} 开启新对话，发送首条消息后保存。`);
+      }
+      return !alreadyDrafting;
+    }
+
+    async function createConversation() {
+      const agent = selectedAgent();
+      if (!agent || state.conversationBusy) return null;
+      if (state.selectedConversationId) {
+        return state.conversations.find(
+          (conversation) =>
+            conversation.conversation_id === state.selectedConversationId
+        ) || null;
+      }
       state.conversationBusy = true;
       renderChatComposer();
       try {
@@ -1523,14 +1758,10 @@
         );
         state.selectedConversationId = conversation.conversation_id;
         await loadConversations(conversation.conversation_id);
-        state.messages = [];
-        renderMessages();
-        if (announce) show(`已为 ${agent.name} 开启新对话。`);
         return conversation;
       } finally {
         state.conversationBusy = false;
         renderChatComposer();
-        elements.chatInput.focus();
       }
     }
 
@@ -1682,32 +1913,29 @@
     async function sendChat() {
       const agent = selectedAgent();
       const content = elements.chatInput.value.trim();
-      if (!agent || !content || state.chatBusy) return;
-      if (!state.selectedConversationId) {
-        try {
-          await startNewConversation(false);
-        } catch (error) {
-          show(error.message, true);
-          return;
-        }
-      }
-      const conversationId = state.selectedConversationId;
-      if (!conversationId) return;
+      if (!agent || !content || state.chatBusy || state.conversationBusy) return;
       state.chatBusy = true;
-      elements.chatInput.value = "";
-      state.messages.push({
-        message_id: `pending-${Date.now()}`,
-        conversation_id: conversationId,
-        context: state.context,
-        agent_id: agent.agent_id,
-        sender: "operator",
-        content,
-        created_at: new Date().toISOString()
-      });
-      renderMessages();
       renderChatComposer();
-      show(`正在等待 ${agent.name} 回复。`);
+      let conversationId = state.selectedConversationId;
       try {
+        if (!conversationId) {
+          const conversation = await createConversation();
+          conversationId = conversation?.conversation_id || null;
+        }
+        if (!conversationId) throw new Error("无法创建新对话。");
+        elements.chatInput.value = "";
+        state.messages.push({
+          message_id: `pending-${Date.now()}`,
+          conversation_id: conversationId,
+          context: state.context,
+          agent_id: agent.agent_id,
+          sender: "operator",
+          content,
+          created_at: new Date().toISOString()
+        });
+        renderMessages();
+        renderChatComposer();
+        show(`正在等待 ${agent.name} 回复。`);
         await api(`/api/agents/${encodeURIComponent(agent.agent_id)}/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1722,8 +1950,10 @@
         await loadMessages();
         show(`${agent.name} 已回复。`);
       } catch (error) {
-        await loadConversations(conversationId).catch(() => {});
-        await loadMessages().catch(() => {});
+        if (conversationId) {
+          await loadConversations(conversationId).catch(() => {});
+          await loadMessages().catch(() => {});
+        }
         show(error.message, true);
       } finally {
         state.chatBusy = false;
@@ -1996,13 +2226,7 @@
         show(error.message, true);
       }
     });
-    elements.newConversation.addEventListener("click", async () => {
-      try {
-        await startNewConversation();
-      } catch (error) {
-        show(error.message, true);
-      }
-    });
+    elements.newConversation.addEventListener("click", () => startNewConversation());
     elements.chatInput.addEventListener("input", renderChatComposer);
     elements.chatInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {

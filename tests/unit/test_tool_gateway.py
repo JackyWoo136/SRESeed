@@ -6,6 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sreseed.console.app import create_app
+from sreseed.console.chat import ToolChatResponse
+from sreseed.console.models import (
+    ChatTraceEvent,
+    ChatTraceKind,
+    ChatTraceStatus,
+)
 from sreseed.console.service import ConsoleService
 from sreseed.domain import (
     ActorContext,
@@ -204,7 +210,7 @@ class _ToolAwareResponder:
         messages: Sequence[dict[str, Any]],
         tools: Sequence[dict[str, Any]],
         execute_tool: Callable[[str, dict[str, Any]], dict[str, Any]],
-    ) -> str:
+    ) -> ToolChatResponse:
         del messages
         self.tool_names = [str(tool["function"]["name"]) for tool in tools]
         assert "统一工具网关" in system_prompt
@@ -212,7 +218,20 @@ class _ToolAwareResponder:
             "prometheus_query",
             {"metric": "availability"},
         )
-        return str(result["summary"])
+        return ToolChatResponse(
+            content=str(result["summary"]),
+            trace=(
+                ChatTraceEvent(
+                    kind=ChatTraceKind.TOOL,
+                    round=1,
+                    title="prometheus_query",
+                    summary=str(result["summary"]),
+                    status=ChatTraceStatus.SUCCEEDED,
+                    tool_id="prometheus_query",
+                    arguments={"metric": "availability"},
+                ),
+            ),
+        )
 
 
 def _gateway(
@@ -421,6 +440,13 @@ def test_tool_gateway_http_api_lists_and_invokes_tools(tmp_path: Path) -> None:
                 "content": "checkout 当前可用吗?",
             },
         )
+        history = client.get(
+            f"/api/agents/{package.package_id}/chat",
+            params={
+                "context": service.context,
+                "conversation_id": chat.json()["conversation_id"],
+            },
+        )
 
     assert catalog.status_code == 200
     assert "prometheus_query" in {item["tool_id"] for item in catalog.json()}
@@ -428,6 +454,8 @@ def test_tool_gateway_http_api_lists_and_invokes_tools(tmp_path: Path) -> None:
     assert result.json()["transport"] == "prometheus"
     assert chat.status_code == 200
     assert "Prometheus 返回" in chat.json()["content"]
+    assert chat.json()["trace"][0]["tool_id"] == "prometheus_query"
+    assert history.json()[-1]["trace"][0]["status"] == "succeeded"
     assert "prometheus_query" in responder.tool_names
     assert prometheus.queries == [
         "kube_deployment_status_replicas_available"

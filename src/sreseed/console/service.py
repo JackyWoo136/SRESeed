@@ -18,6 +18,7 @@ from sreseed.console.chat import (
     ChatResponder,
     ChatUnavailableError,
     DeepSeekChatResponder,
+    ToolChatResponse,
 )
 from sreseed.console.inspection import summarize_service
 from sreseed.console.models import (
@@ -473,7 +474,7 @@ class ConsoleService:
                 None,
             )
             if gateway_tools and callable(respond_with_tools):
-                response = respond_with_tools(
+                completion = respond_with_tools(
                     system_prompt=self._chat_system_prompt(
                         agent,
                         package,
@@ -484,7 +485,7 @@ class ConsoleService:
                     execute_tool=execute_tool,
                 )
             else:
-                response = self._chat_responder.respond(
+                completion = self._chat_responder.respond(
                     system_prompt=self._chat_system_prompt(
                         agent,
                         package,
@@ -492,6 +493,14 @@ class ConsoleService:
                     ),
                     messages=model_messages,
                 )
+            if isinstance(completion, ToolChatResponse):
+                response = completion.content
+                trace = list(completion.trace)
+            elif isinstance(completion, str):
+                response = completion
+                trace = []
+            else:
+                raise ChatUnavailableError("模型返回了不支持的对话结果")
         except (ChatUnavailableError, ToolGatewayError) as exc:
             raise ConsoleError(str(exc)) from exc
         agent_message = ChatMessage(
@@ -500,6 +509,7 @@ class ConsoleService:
             agent_id=agent_id,
             sender="agent",
             content=response,
+            trace=trace,
         )
         self.registry.save_chat_message(self._actor_for_agent(agent), agent_message)
         return agent_message

@@ -203,6 +203,29 @@ class ChatConversation(StrictModel):
     message_count: int = Field(default=0, ge=0)
 
 
+class ChatTraceKind(StrEnum):
+    ANALYSIS = "analysis"
+    TOOL = "tool"
+
+
+class ChatTraceStatus(StrEnum):
+    COMPLETED = "completed"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class ChatTraceEvent(StrictModel):
+    kind: ChatTraceKind
+    round: int = Field(ge=1, le=100)
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=2_000)
+    status: ChatTraceStatus
+    duration_ms: int = Field(default=0, ge=0, le=3_600_000)
+    tool_id: str | None = Field(default=None, min_length=1, max_length=200)
+    call_id: str | None = Field(default=None, max_length=200)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class ChatMessage(StrictModel):
     message_id: str = Field(default_factory=lambda: f"chat_{uuid4().hex}")
     conversation_id: str = Field(pattern=r"^conversation_[a-f0-9]+$")
@@ -210,6 +233,7 @@ class ChatMessage(StrictModel):
     agent_id: str = Field(min_length=1)
     sender: str = Field(pattern=r"^(agent|operator)$")
     content: str = Field(min_length=1, max_length=20_000)
+    trace: list[ChatTraceEvent] = Field(default_factory=list, max_length=200)
     created_at: datetime = Field(default_factory=_utc_now)
 
 

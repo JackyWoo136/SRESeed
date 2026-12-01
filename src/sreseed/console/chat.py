@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from time import perf_counter
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from sreseed.console.models import (
+    ChatTraceEvent,
+    ChatTraceKind,
+    ChatTraceStatus,
+)
 from sreseed.settings import load_settings, resolve_llm_api_key
 
 
@@ -30,6 +37,37 @@ class ChatResponder(Protocol):
 
 ToolExecutor = Callable[[str, dict[str, Any]], dict[str, Any]]
 
+_MAX_TOOL_ROUNDS = 10
+_MAX_TOOL_CALLS_PER_ROUND = 8
+_MAX_TOOL_CALLS_TOTAL = 48
+
+
+@dataclass(frozen=True)
+class ToolChatResponse:
+    """Final answer plus a safe, user-visible execution trace."""
+
+    content: str
+    trace: tuple[ChatTraceEvent, ...]
+
+
+def _elapsed_ms(started: float) -> int:
+    return min(int((perf_counter() - started) * 1_000), 3_600_000)
+
+
+def _bounded_text(value: Any, *, fallback: str) -> str:
+    text = str(value).strip() if value is not None else ""
+    return (text or fallback)[:2_000]
+
+
+def _bounded_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    serialized = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
+    if len(serialized) <= 4_000:
+        return arguments
+    return {
+        "_truncated": True,
+        "_preview": serialized[:4_000],
+    }
+
 
 class ToolAwareChatResponder(Protocol):
     """Generate a response while resolving bounded model tool calls."""
@@ -41,7 +79,7 @@ class ToolAwareChatResponder(Protocol):
         messages: Sequence[dict[str, Any]],
         tools: Sequence[dict[str, Any]],
         execute_tool: ToolExecutor,
-    ) -> str:
+    ) -> ToolChatResponse:
         """Return the final assistant response after tool-call rounds."""
 
 
@@ -64,32 +102,60 @@ class DeepSeekChatResponder:
         messages: Sequence[dict[str, Any]],
         tools: Sequence[dict[str, Any]],
         execute_tool: ToolExecutor,
-    ) -> str:
+    ) -> ToolChatResponse:
         conversation = [
             {"role": "system", "content": system_prompt},
             *(dict(message) for message in messages),
         ]
-        for _round in range(6):
+        total_tool_calls = 0
+        trace: list[ChatTraceEvent] = []
+        for round_index in range(1, _MAX_TOOL_ROUNDS + 2):
+            model_started = perf_counter()
             message = self._complete(conversation, tools=tools)
+            model_duration_ms = _elapsed_ms(model_started)
             tool_calls = message.get("tool_calls")
             if not tool_calls:
-                return self._message_content(message)
-            if not isinstance(tool_calls, list) or len(tool_calls) > 4:
-                raise ChatUnavailableError("模型返回了无效的工具调用")
-            conversation.append(
-                {
-                    "role": "assistant",
-                    "content": message.get("content"),
-                    "tool_calls": tool_calls,
-                }
-            )
+                trace.append(
+                    ChatTraceEvent(
+                        kind=ChatTraceKind.ANALYSIS,
+                        round=round_index,
+                        title=f"第 {round_index} 轮分析完成",
+                        summary=(
+                            "模型已综合工具返回的证据并生成最终回答。"
+                            if total_tool_calls
+                            else "模型基于当前对话上下文直接生成回答, 未调用工具。"
+                        ),
+                        status=ChatTraceStatus.COMPLETED,
+                        duration_ms=model_duration_ms,
+                    )
+                )
+                return ToolChatResponse(
+                    content=self._message_content(message),
+                    trace=tuple(trace),
+                )
+            if not isinstance(tool_calls, list):
+                raise ChatUnavailableError("模型工具调用格式无效")
+            if round_index > _MAX_TOOL_ROUNDS:
+                raise ChatUnavailableError(
+                    f"模型超过了单次对话的工具调用轮次限制 ({_MAX_TOOL_ROUNDS})"
+                )
+            if len(tool_calls) > _MAX_TOOL_CALLS_PER_ROUND:
+                raise ChatUnavailableError(
+                    f"模型单轮请求了过多工具 ({len(tool_calls)} > {_MAX_TOOL_CALLS_PER_ROUND})"
+                )
+            total_tool_calls += len(tool_calls)
+            if total_tool_calls > _MAX_TOOL_CALLS_TOTAL:
+                raise ChatUnavailableError(
+                    f"模型超过了单次对话的工具调用上限 ({_MAX_TOOL_CALLS_TOTAL})"
+                )
+            parsed_calls: list[tuple[dict[str, Any], str, str, dict[str, Any]]] = []
             for call in tool_calls:
                 if not isinstance(call, dict):
-                    raise ChatUnavailableError("模型返回了无效的工具调用")
+                    raise ChatUnavailableError("模型工具调用格式无效")
                 function = call.get("function")
                 call_id = call.get("id")
                 if not isinstance(function, dict) or not isinstance(call_id, str):
-                    raise ChatUnavailableError("模型返回了无效的工具调用")
+                    raise ChatUnavailableError("模型工具调用缺少 function 或 id")
                 name = function.get("name")
                 raw_arguments = function.get("arguments", "{}")
                 if not isinstance(name, str):
@@ -104,17 +170,63 @@ class DeepSeekChatResponder:
                     raise ChatUnavailableError("模型工具参数不是有效 JSON") from exc
                 if not isinstance(parsed_arguments, dict):
                     raise ChatUnavailableError("模型工具参数必须是 JSON 对象")
+                parsed_calls.append((call, call_id, name, parsed_arguments))
+            tool_names = ", ".join(name for _, _, name, _ in parsed_calls)
+            trace.append(
+                ChatTraceEvent(
+                    kind=ChatTraceKind.ANALYSIS,
+                    round=round_index,
+                    title=f"第 {round_index} 轮工具决策",
+                    summary=(
+                        f"模型根据当前证据选择调用 {len(parsed_calls)} 个工具: {tool_names}。"
+                    ),
+                    status=ChatTraceStatus.COMPLETED,
+                    duration_ms=model_duration_ms,
+                )
+            )
+            conversation.append(
+                {
+                    "role": "assistant",
+                    "content": message.get("content"),
+                    "tool_calls": tool_calls,
+                }
+            )
+            for _call, call_id, name, parsed_arguments in parsed_calls:
                 result_summary: Any = None
+                tool_started = perf_counter()
                 try:
                     result = execute_tool(name, parsed_arguments)
                     result_summary = result.get("summary")
                     tool_payload = {"ok": True, **result}
+                    trace_status = ChatTraceStatus.SUCCEEDED
+                    trace_summary = _bounded_text(
+                        result_summary,
+                        fallback=f"{name} 调用成功。",
+                    )
                 except Exception as exc:
                     tool_payload = {
                         "ok": False,
                         "error": str(exc),
                         "error_type": type(exc).__name__,
                     }
+                    trace_status = ChatTraceStatus.FAILED
+                    trace_summary = _bounded_text(
+                        f"{type(exc).__name__}: {exc}",
+                        fallback=f"{name} 调用失败。",
+                    )
+                trace.append(
+                    ChatTraceEvent(
+                        kind=ChatTraceKind.TOOL,
+                        round=round_index,
+                        title=name,
+                        summary=trace_summary,
+                        status=trace_status,
+                        duration_ms=_elapsed_ms(tool_started),
+                        tool_id=name,
+                        call_id=call_id[:200],
+                        arguments=_bounded_arguments(parsed_arguments),
+                    )
+                )
                 serialized_tool_payload = json.dumps(
                     tool_payload,
                     ensure_ascii=False,
@@ -137,7 +249,7 @@ class DeepSeekChatResponder:
                         "content": serialized_tool_payload,
                     }
                 )
-        raise ChatUnavailableError("模型超过了单次对话的工具调用轮次限制")
+        raise ChatUnavailableError(f"模型超过了单次对话的工具调用轮次限制 ({_MAX_TOOL_ROUNDS})")
 
     def _complete(
         self,
