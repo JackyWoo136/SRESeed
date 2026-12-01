@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, TypeVar
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -139,8 +140,22 @@ class SQLiteRegistry:
                     payload TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS chat_conversations (
+                    conversation_id TEXT PRIMARY KEY,
+                    context TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS chat_conversations_by_agent
+                ON chat_conversations (context, agent_id, updated_at DESC);
+
                 CREATE TABLE IF NOT EXISTS chat_messages (
                     message_id TEXT PRIMARY KEY,
+                    conversation_id TEXT,
                     context TEXT NOT NULL,
                     agent_id TEXT NOT NULL,
                     sender TEXT NOT NULL,
@@ -159,6 +174,80 @@ class SQLiteRegistry:
                 );
                 """
             )
+            self._migrate_chat_conversations(connection)
+
+    @staticmethod
+    def _migrate_chat_conversations(connection: sqlite3.Connection) -> None:
+        columns = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(chat_messages)").fetchall()
+        }
+        if "conversation_id" not in columns:
+            connection.execute("ALTER TABLE chat_messages ADD COLUMN conversation_id TEXT")
+
+        legacy_groups = connection.execute(
+            """
+            SELECT
+                context,
+                agent_id,
+                MIN(created_at) AS created_at,
+                MAX(created_at) AS updated_at,
+                COUNT(*) AS message_count
+            FROM chat_messages
+            WHERE conversation_id IS NULL
+            GROUP BY context, agent_id
+            """
+        ).fetchall()
+        for row in legacy_groups:
+            conversation_id = f"conversation_{uuid4().hex}"
+            payload = {
+                "conversation_id": conversation_id,
+                "context": str(row["context"]),
+                "agent_id": str(row["agent_id"]),
+                "title": "历史对话",
+                "created_at": str(row["created_at"]),
+                "updated_at": str(row["updated_at"]),
+                "message_count": int(row["message_count"]),
+            }
+            connection.execute(
+                """
+                INSERT INTO chat_conversations
+                    (
+                        conversation_id,
+                        context,
+                        agent_id,
+                        title,
+                        created_at,
+                        updated_at,
+                        payload
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    conversation_id,
+                    payload["context"],
+                    payload["agent_id"],
+                    payload["title"],
+                    payload["created_at"],
+                    payload["updated_at"],
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                ),
+            )
+            connection.execute(
+                """
+                UPDATE chat_messages
+                SET conversation_id = ?
+                WHERE context = ? AND agent_id = ? AND conversation_id IS NULL
+                """,
+                (conversation_id, payload["context"], payload["agent_id"]),
+            )
+
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_messages_by_thread
+            ON chat_messages (conversation_id, created_at, message_id)
+            """
+        )
 
     def save_profile(self, actor: ActorContext, profile: SystemProfile) -> None:
         self._require(actor, {AuthorityPlane.LEGISLATIVE})
@@ -592,6 +681,143 @@ class SQLiteRegistry:
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
+    def save_chat_conversation(
+        self,
+        actor: ActorContext,
+        conversation: BaseModel,
+    ) -> None:
+        self._require(actor, {AuthorityPlane.HUMAN})
+        payload = conversation.model_dump(mode="json")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO chat_conversations
+                    (
+                        conversation_id,
+                        context,
+                        agent_id,
+                        title,
+                        created_at,
+                        updated_at,
+                        payload
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(payload["conversation_id"]),
+                    str(payload["context"]),
+                    str(payload["agent_id"]),
+                    str(payload["title"]),
+                    str(payload["created_at"]),
+                    str(payload["updated_at"]),
+                    self._dump(conversation),
+                ),
+            )
+            self._insert_audit(
+                connection,
+                AuditEvent(
+                    actor=actor,
+                    action="chat.conversation.created",
+                    subject=str(payload["conversation_id"]),
+                    details={
+                        "agent_id": str(payload["agent_id"]),
+                        "context": str(payload["context"]),
+                    },
+                ),
+            )
+
+    def get_chat_conversation(
+        self,
+        conversation_id: str,
+    ) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    conversation.payload,
+                    conversation.updated_at,
+                    COUNT(message.message_id) AS message_count
+                FROM chat_conversations AS conversation
+                LEFT JOIN chat_messages AS message
+                    ON message.conversation_id = conversation.conversation_id
+                WHERE conversation.conversation_id = ?
+                GROUP BY conversation.conversation_id
+                """,
+                (conversation_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        payload: dict[str, Any] = json.loads(row["payload"])
+        payload["updated_at"] = str(row["updated_at"])
+        payload["message_count"] = int(row["message_count"])
+        return payload
+
+    def list_chat_conversations(
+        self,
+        *,
+        context: str,
+        agent_id: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    conversation.payload,
+                    conversation.updated_at,
+                    COUNT(message.message_id) AS message_count
+                FROM chat_conversations AS conversation
+                LEFT JOIN chat_messages AS message
+                    ON message.conversation_id = conversation.conversation_id
+                WHERE conversation.context = ? AND conversation.agent_id = ?
+                GROUP BY conversation.conversation_id
+                ORDER BY conversation.updated_at DESC, conversation.conversation_id DESC
+                LIMIT ?
+                """,
+                (context, agent_id, limit),
+            ).fetchall()
+        conversations: list[dict[str, Any]] = []
+        for row in rows:
+            payload: dict[str, Any] = json.loads(row["payload"])
+            payload["updated_at"] = str(row["updated_at"])
+            payload["message_count"] = int(row["message_count"])
+            conversations.append(payload)
+        return conversations
+
+    def update_chat_conversation_title(
+        self,
+        actor: ActorContext,
+        *,
+        conversation_id: str,
+        title: str,
+    ) -> None:
+        self._require(actor, {AuthorityPlane.HUMAN})
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT payload
+                FROM chat_conversations
+                WHERE conversation_id = ?
+                """,
+                (conversation_id,),
+            ).fetchone()
+            if row is None:
+                raise RegistryError(f"unknown chat conversation {conversation_id}")
+            payload = json.loads(row["payload"])
+            payload["title"] = title
+            connection.execute(
+                """
+                UPDATE chat_conversations
+                SET title = ?, payload = ?
+                WHERE conversation_id = ?
+                """,
+                (
+                    title,
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                    conversation_id,
+                ),
+            )
+
     def save_chat_message(self, actor: ActorContext, message: BaseModel) -> None:
         payload = message.model_dump(mode="json")
         sender = str(payload["sender"])
@@ -606,19 +832,60 @@ class SQLiteRegistry:
         )
         self._require(actor, allowed)
         with self._connect() as connection:
+            conversation = connection.execute(
+                """
+                SELECT payload
+                FROM chat_conversations
+                WHERE conversation_id = ? AND context = ? AND agent_id = ?
+                """,
+                (
+                    str(payload["conversation_id"]),
+                    str(payload["context"]),
+                    str(payload["agent_id"]),
+                ),
+            ).fetchone()
+            if conversation is None:
+                raise RegistryError("chat conversation does not belong to this agent")
             connection.execute(
                 """
                 INSERT INTO chat_messages
-                    (message_id, context, agent_id, sender, created_at, payload)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (
+                        message_id,
+                        conversation_id,
+                        context,
+                        agent_id,
+                        sender,
+                        created_at,
+                        payload
+                    )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(payload["message_id"]),
+                    str(payload["conversation_id"]),
                     str(payload["context"]),
                     str(payload["agent_id"]),
                     sender,
                     str(payload["created_at"]),
                     self._dump(message),
+                ),
+            )
+            conversation_payload = json.loads(conversation["payload"])
+            conversation_payload["updated_at"] = str(payload["created_at"])
+            connection.execute(
+                """
+                UPDATE chat_conversations
+                SET updated_at = ?, payload = ?
+                WHERE conversation_id = ?
+                """,
+                (
+                    str(payload["created_at"]),
+                    json.dumps(
+                        conversation_payload,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    str(payload["conversation_id"]),
                 ),
             )
             self._insert_audit(
@@ -629,6 +896,7 @@ class SQLiteRegistry:
                     subject=str(payload["message_id"]),
                     details={
                         "agent_id": str(payload["agent_id"]),
+                        "conversation_id": str(payload["conversation_id"]),
                         "context": str(payload["context"]),
                         "sender": sender,
                     },
@@ -640,6 +908,7 @@ class SQLiteRegistry:
         *,
         context: str,
         agent_id: str,
+        conversation_id: str,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         with self._connect() as connection:
@@ -648,15 +917,20 @@ class SQLiteRegistry:
                 SELECT payload FROM (
                     SELECT message_id, created_at, payload
                     FROM chat_messages
-                    WHERE context = ? AND agent_id = ?
+                    WHERE context = ? AND agent_id = ? AND conversation_id = ?
                     ORDER BY created_at DESC, message_id DESC
                     LIMIT ?
                 )
                 ORDER BY created_at, message_id
                 """,
-                (context, agent_id, limit),
+                (context, agent_id, conversation_id, limit),
             ).fetchall()
-        return [json.loads(row["payload"]) for row in rows]
+        messages: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload"])
+            payload.setdefault("conversation_id", conversation_id)
+            messages.append(payload)
+        return messages
 
     def save_evaluation_schedule(self, payload: dict[str, Any]) -> None:
         context = str(payload["context"])

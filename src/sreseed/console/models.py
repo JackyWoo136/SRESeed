@@ -164,6 +164,10 @@ class AgentMessage(StrictModel):
 
 class ChatRequest(StrictModel):
     context: str | None = None
+    conversation_id: str | None = Field(
+        default=None,
+        pattern=r"^conversation_[a-f0-9]+$",
+    )
     content: str = Field(min_length=1, max_length=4000)
 
     @field_validator("content")
@@ -175,8 +179,31 @@ class ChatRequest(StrictModel):
         return stripped
 
 
+class ChatConversationRequest(StrictModel):
+    context: str | None = None
+    title: str | None = Field(default=None, max_length=80)
+
+    @field_validator("title")
+    @classmethod
+    def title_is_not_blank(cls, title: str | None) -> str | None:
+        if title is None:
+            return None
+        return title.strip() or None
+
+
+class ChatConversation(StrictModel):
+    conversation_id: str = Field(default_factory=lambda: f"conversation_{uuid4().hex}")
+    context: str = Field(min_length=1)
+    agent_id: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=80)
+    created_at: datetime = Field(default_factory=_utc_now)
+    updated_at: datetime = Field(default_factory=_utc_now)
+    message_count: int = Field(default=0, ge=0)
+
+
 class ChatMessage(StrictModel):
     message_id: str = Field(default_factory=lambda: f"chat_{uuid4().hex}")
+    conversation_id: str = Field(pattern=r"^conversation_[a-f0-9]+$")
     context: str = Field(min_length=1)
     agent_id: str = Field(min_length=1)
     sender: str = Field(pattern=r"^(agent|operator)$")

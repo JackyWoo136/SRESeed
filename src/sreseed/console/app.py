@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from sreseed.console.models import (
+    ChatConversationRequest,
     ChatRequest,
     EvaluationScheduleRequest,
     PromotionRequest,
@@ -100,15 +101,43 @@ def create_app(service: ConsoleService) -> FastAPI:
             for item in service.list_agent_messages(agent_id, context=context, limit=limit)
         ]
 
-    @app.get("/api/agents/{agent_id}/chat")
-    def chat_messages(
+    @app.get("/api/agents/{agent_id}/conversations")
+    def chat_conversations(
         agent_id: str,
         context: str | None = None,
         limit: int = 100,
     ) -> Any:
         return [
             item.model_dump(mode="json")
-            for item in service.list_chat_messages(agent_id, context=context, limit=limit)
+            for item in service.list_chat_conversations(
+                agent_id,
+                context=context,
+                limit=limit,
+            )
+        ]
+
+    @app.post("/api/agents/{agent_id}/conversations")
+    def create_chat_conversation(
+        agent_id: str,
+        request: ChatConversationRequest,
+    ) -> Any:
+        return service.create_chat_conversation(agent_id, request).model_dump(mode="json")
+
+    @app.get("/api/agents/{agent_id}/chat")
+    def chat_messages(
+        agent_id: str,
+        context: str | None = None,
+        conversation_id: str | None = None,
+        limit: int = 100,
+    ) -> Any:
+        return [
+            item.model_dump(mode="json")
+            for item in service.list_chat_messages(
+                agent_id,
+                context=context,
+                conversation_id=conversation_id,
+                limit=limit,
+            )
         ]
 
     @app.post("/api/agents/{agent_id}/chat")

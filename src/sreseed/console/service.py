@@ -23,6 +23,8 @@ from sreseed.console.inspection import summarize_service
 from sreseed.console.models import (
     AgentMessage,
     AgentView,
+    ChatConversation,
+    ChatConversationRequest,
     ChatMessage,
     ChatRequest,
     ClusterView,
@@ -238,20 +240,70 @@ class ConsoleService:
             ]
         return tasks[:limit]
 
-    def list_chat_messages(
+    def list_chat_conversations(
         self,
         agent_id: str,
         *,
         context: str | None = None,
         limit: int = 100,
+    ) -> list[ChatConversation]:
+        selected_context = context or self.context
+        self._chat_agent(agent_id, selected_context)
+        return [
+            ChatConversation.model_validate(item)
+            for item in self.registry.list_chat_conversations(
+                context=selected_context,
+                agent_id=agent_id,
+                limit=limit,
+            )
+        ]
+
+    def create_chat_conversation(
+        self,
+        agent_id: str,
+        request: ChatConversationRequest,
+    ) -> ChatConversation:
+        selected_context = request.context or self.context
+        self._chat_agent(agent_id, selected_context)
+        conversation = ChatConversation(
+            context=selected_context,
+            agent_id=agent_id,
+            title=request.title or "新对话",
+        )
+        self.registry.save_chat_conversation(self._human, conversation)
+        return conversation
+
+    def list_chat_messages(
+        self,
+        agent_id: str,
+        *,
+        context: str | None = None,
+        conversation_id: str | None = None,
+        limit: int = 100,
     ) -> list[ChatMessage]:
         selected_context = context or self.context
         self._chat_agent(agent_id, selected_context)
+        selected_conversation_id = conversation_id
+        if selected_conversation_id is None:
+            conversations = self.registry.list_chat_conversations(
+                context=selected_context,
+                agent_id=agent_id,
+                limit=1,
+            )
+            if not conversations:
+                return []
+            selected_conversation_id = str(conversations[0]["conversation_id"])
+        self._chat_conversation(
+            selected_conversation_id,
+            agent_id=agent_id,
+            context=selected_context,
+        )
         return [
             ChatMessage.model_validate(item)
             for item in self.registry.list_chat_messages(
                 context=selected_context,
                 agent_id=agent_id,
+                conversation_id=selected_conversation_id,
                 limit=limit,
             )
         ]
@@ -259,14 +311,49 @@ class ConsoleService:
     def chat(self, agent_id: str, request: ChatRequest) -> ChatMessage:
         selected_context = request.context or self.context
         agent, package = self._chat_agent(agent_id, selected_context)
-        history = self.list_chat_messages(agent_id, context=selected_context, limit=20)
+        if request.conversation_id is None:
+            conversations = self.registry.list_chat_conversations(
+                context=selected_context,
+                agent_id=agent_id,
+                limit=1,
+            )
+            conversation = (
+                ChatConversation.model_validate(conversations[0])
+                if conversations
+                else self.create_chat_conversation(
+                    agent_id,
+                    ChatConversationRequest(
+                        context=selected_context,
+                        title=self._chat_conversation_title(request.content),
+                    ),
+                )
+            )
+        else:
+            conversation = self._chat_conversation(
+                request.conversation_id,
+                agent_id=agent_id,
+                context=selected_context,
+            )
+        history = self.list_chat_messages(
+            agent_id,
+            context=selected_context,
+            conversation_id=conversation.conversation_id,
+            limit=20,
+        )
         operator_message = ChatMessage(
+            conversation_id=conversation.conversation_id,
             context=selected_context,
             agent_id=agent_id,
             sender="operator",
             content=request.content,
         )
         self.registry.save_chat_message(self._human, operator_message)
+        if conversation.message_count == 0 and conversation.title == "新对话":
+            self.registry.update_chat_conversation_title(
+                self._human,
+                conversation_id=conversation.conversation_id,
+                title=self._chat_conversation_title(request.content),
+            )
         model_messages = [
             {
                 "role": "user" if message.sender == "operator" else "assistant",
@@ -282,6 +369,7 @@ class ConsoleService:
         except ChatUnavailableError as exc:
             raise ConsoleError(str(exc)) from exc
         agent_message = ChatMessage(
+            conversation_id=conversation.conversation_id,
             context=selected_context,
             agent_id=agent_id,
             sender="agent",
@@ -934,6 +1022,26 @@ class ConsoleService:
                 continue
             return task
         return None
+
+    def _chat_conversation(
+        self,
+        conversation_id: str,
+        *,
+        agent_id: str,
+        context: str,
+    ) -> ChatConversation:
+        payload = self.registry.get_chat_conversation(conversation_id)
+        if payload is None:
+            raise ConsoleError("chat conversation does not exist")
+        conversation = ChatConversation.model_validate(payload)
+        if conversation.agent_id != agent_id or conversation.context != context:
+            raise ConsoleError("chat conversation does not belong to this agent")
+        return conversation
+
+    @staticmethod
+    def _chat_conversation_title(content: str) -> str:
+        normalized = " ".join(content.split())
+        return normalized if len(normalized) <= 32 else f"{normalized[:31]}…"
 
     def _chat_agent(
         self,

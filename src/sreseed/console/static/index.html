@@ -241,6 +241,35 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .chat-header-actions {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .conversation-select {
+      width: min(220px, 22vw);
+      height: 34px;
+      padding: 0 30px 0 10px;
+      color: #4b535c;
+      background: #fff;
+      border: 1px solid #dfe3e1;
+      border-radius: 9px;
+      outline: none;
+      font-size: 12px;
+      text-overflow: ellipsis;
+    }
+    .conversation-select:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .1);
+    }
+    .new-conversation {
+      min-height: 34px;
+      padding: 6px 10px;
+      white-space: nowrap;
+      font-size: 12px;
+    }
     .cluster-badge {
       max-width: 280px;
       padding: 7px 11px;
@@ -726,6 +755,7 @@
       .messages { padding-inline: 12px; }
       .chat-header { padding-inline: 14px; }
       .cluster-badge { display: none; }
+      .conversation-select { width: 190px; }
       .quick-action { font-size: 12px; padding-inline: 6px; }
       .action-symbol { display: none; }
       .schedule-fields { grid-template-columns: 1fr; }
@@ -777,7 +807,15 @@
             <p class="chat-subtitle" id="chat-subtitle">与 Agent 对话，回复受各自 Skill 和权限边界约束</p>
           </div>
         </div>
-        <div class="cluster-badge" id="cluster-badge">未选择集群</div>
+        <div class="chat-header-actions">
+          <select class="conversation-select" id="conversation-select"
+                  aria-label="历史对话" disabled>
+            <option value="">暂无历史对话</option>
+          </select>
+          <button class="quick-action new-conversation" id="new-conversation"
+                  type="button" disabled>＋ 新对话</button>
+          <div class="cluster-badge" id="cluster-badge">未选择集群</div>
+        </div>
       </header>
 
       <section class="messages" id="messages" aria-live="polite"></section>
@@ -908,6 +946,8 @@
       notice: document.querySelector("#notice"),
       target: document.querySelector("#target-select"),
       conversation: document.querySelector("#conversation"),
+      conversationSelect: document.querySelector("#conversation-select"),
+      newConversation: document.querySelector("#new-conversation"),
       chatInput: document.querySelector("#chat-input"),
       chatSend: document.querySelector("#chat-send"),
       taskCount: document.querySelector("#task-count"),
@@ -935,12 +975,15 @@
       context: null,
       agents: [],
       selectedAgentId: null,
+      conversations: [],
+      selectedConversationId: null,
       messages: [],
       reports: [],
       tasks: [],
       services: [],
       busy: false,
       chatBusy: false,
+      conversationBusy: false,
       schedule: null,
       scheduleMode: "daily",
       scheduleTimer: null
@@ -1218,9 +1261,30 @@
         : "未选择集群";
     }
 
+    function renderConversationControls() {
+      const agent = selectedAgent();
+      if (!agent || !state.conversations.length) {
+        elements.conversationSelect.innerHTML =
+          `<option value="">${agent ? "暂无历史对话" : "请先选择 Agent"}</option>`;
+      } else {
+        elements.conversationSelect.innerHTML = state.conversations.map((conversation) => {
+          const count = Number(conversation.message_count) || 0;
+          const label =
+            `${conversation.title} · ${count} 条 · ${formatTime(conversation.updated_at)}`;
+          return `<option value="${escapeHtml(conversation.conversation_id)}">` +
+            `${escapeHtml(label)}</option>`;
+        }).join("");
+      }
+      elements.conversationSelect.value = state.selectedConversationId || "";
+      elements.conversationSelect.disabled =
+        !agent || !state.conversations.length || state.chatBusy || state.conversationBusy;
+      elements.newConversation.disabled =
+        !agent || state.chatBusy || state.conversationBusy;
+    }
+
     function emptyMessage(agent) {
       const summary = agent
-        ? `${agent.summary} 对话仅提供分析与建议，不会直接执行集群操作。`
+        ? `${agent.summary} 输入消息会创建新对话，也可以使用右上角的新对话按钮。`
         : "选择左侧 Agent 后开始对话。";
       return `
         <div class="empty-chat">
@@ -1258,13 +1322,14 @@
 
     function renderChatComposer() {
       const agent = selectedAgent();
-      const disabled = !agent || state.chatBusy;
+      const disabled = !agent || state.chatBusy || state.conversationBusy;
       elements.chatInput.disabled = disabled;
       elements.chatSend.disabled = disabled || !elements.chatInput.value.trim();
       elements.chatInput.placeholder = agent
         ? `向 ${agent.name} 提问。Shift + Enter 换行。`
         : "选择 Agent 后开始对话。";
       elements.chatSend.textContent = state.chatBusy ? "回复中…" : "发送";
+      renderConversationControls();
     }
 
     function drillTargets() {
@@ -1404,20 +1469,77 @@
       `).join("");
     }
 
-    async function loadMessages() {
+    async function loadConversations(preferredConversationId = null) {
       if (!state.selectedAgentId) {
+        state.conversations = [];
+        state.selectedConversationId = null;
+        renderConversationControls();
+        return;
+      }
+      state.conversations = await api(
+        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/conversations?` +
+        query({ context: state.context })
+      );
+      const desired = preferredConversationId || state.selectedConversationId;
+      state.selectedConversationId = state.conversations.some(
+        (conversation) => conversation.conversation_id === desired
+      )
+        ? desired
+        : state.conversations[0]?.conversation_id || null;
+      renderConversationControls();
+    }
+
+    async function loadMessages() {
+      if (!state.selectedAgentId || !state.selectedConversationId) {
         state.messages = [];
         renderMessages();
         return;
       }
       state.messages = await api(
-        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/chat?${query({ context: state.context })}`
+        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/chat?` +
+        query({
+          context: state.context,
+          conversation_id: state.selectedConversationId
+        })
       );
       renderMessages();
     }
 
+    async function startNewConversation(announce = true) {
+      const agent = selectedAgent();
+      if (!agent || state.chatBusy || state.conversationBusy) return null;
+      state.conversationBusy = true;
+      renderChatComposer();
+      try {
+        const conversation = await api(
+          `/api/agents/${encodeURIComponent(agent.agent_id)}/conversations`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ context: state.context })
+          }
+        );
+        state.selectedConversationId = conversation.conversation_id;
+        await loadConversations(conversation.conversation_id);
+        state.messages = [];
+        renderMessages();
+        if (announce) show(`已为 ${agent.name} 开启新对话。`);
+        return conversation;
+      } finally {
+        state.conversationBusy = false;
+        renderChatComposer();
+        elements.chatInput.focus();
+      }
+    }
+
     async function selectAgent(agentId) {
+      const changed = state.selectedAgentId !== agentId;
       state.selectedAgentId = agentId;
+      if (changed) {
+        state.conversations = [];
+        state.selectedConversationId = null;
+        state.messages = [];
+      }
       renderAgents();
       renderHeader();
       renderTarget();
@@ -1425,9 +1547,13 @@
       renderTaskRecords();
       renderChatComposer();
       try {
+        await loadConversations();
         await loadMessages();
       } catch (error) {
+        state.conversations = [];
+        state.selectedConversationId = null;
         state.messages = [];
+        renderConversationControls();
         renderMessages();
         show(error.message, true);
       }
@@ -1459,16 +1585,23 @@
         show(`集群已切换, 但服务发现失败: ${error.message}`, true);
       }
 
-      const desired = preferredAgentId || state.selectedAgentId;
+      const previousAgentId = state.selectedAgentId;
+      const desired = preferredAgentId || previousAgentId;
       state.selectedAgentId = state.agents.some((agent) => agent.agent_id === desired)
         ? desired
         : state.agents[0]?.agent_id || null;
+      if (state.selectedAgentId !== previousAgentId) {
+        state.conversations = [];
+        state.selectedConversationId = null;
+        state.messages = [];
+      }
       renderHeader();
       renderAgents();
       renderTarget();
       renderActions();
       renderTaskRecords();
       renderChatComposer();
+      await loadConversations();
       await loadMessages();
     }
 
@@ -1548,10 +1681,21 @@
       const agent = selectedAgent();
       const content = elements.chatInput.value.trim();
       if (!agent || !content || state.chatBusy) return;
+      if (!state.selectedConversationId) {
+        try {
+          await startNewConversation(false);
+        } catch (error) {
+          show(error.message, true);
+          return;
+        }
+      }
+      const conversationId = state.selectedConversationId;
+      if (!conversationId) return;
       state.chatBusy = true;
       elements.chatInput.value = "";
       state.messages.push({
         message_id: `pending-${Date.now()}`,
+        conversation_id: conversationId,
         context: state.context,
         agent_id: agent.agent_id,
         sender: "operator",
@@ -1565,11 +1709,17 @@
         await api(`/api/agents/${encodeURIComponent(agent.agent_id)}/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ context: state.context, content })
+          body: JSON.stringify({
+            context: state.context,
+            conversation_id: conversationId,
+            content
+          })
         });
+        await loadConversations(conversationId);
         await loadMessages();
         show(`${agent.name} 已回复。`);
       } catch (error) {
+        await loadConversations(conversationId).catch(() => {});
         await loadMessages().catch(() => {});
         show(error.message, true);
       } finally {
@@ -1832,6 +1982,24 @@
       }
     });
     elements.target.addEventListener("change", renderActions);
+    elements.conversationSelect.addEventListener("change", async () => {
+      state.selectedConversationId = elements.conversationSelect.value || null;
+      try {
+        await loadMessages();
+        elements.chatInput.focus();
+      } catch (error) {
+        state.messages = [];
+        renderMessages();
+        show(error.message, true);
+      }
+    });
+    elements.newConversation.addEventListener("click", async () => {
+      try {
+        await startNewConversation();
+      } catch (error) {
+        show(error.message, true);
+      }
+    });
     elements.chatInput.addEventListener("input", renderChatComposer);
     elements.chatInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {

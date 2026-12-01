@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -57,6 +59,8 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert 'id="task-list"' in page.text
     assert 'id="chat-input"' in page.text
     assert 'id="chat-send"' in page.text
+    assert 'id="conversation-select"' in page.text
+    assert 'id="new-conversation"' in page.text
     assert "function renderMarkdown" in page.text
     assert 'class="bubble markdown-body"' in page.text
     assert 'data-schedule-mode="hourly"' in page.text
@@ -229,6 +233,142 @@ def test_child_agent_chat_uses_its_skill_and_persists_messages(tmp_path: Path) -
     assert "core.evaluator.deterministic" in evaluator_prompt
     assert "deterministic Oracle" in evaluator_prompt
     assert "隐藏真值也不会注入聊天" in evaluator_prompt
+
+
+def test_chat_supports_multiple_isolated_conversations(tmp_path: Path) -> None:
+    class StubChatResponder:
+        def __init__(self) -> None:
+            self.requests: list[list[dict[str, str]]] = []
+
+        def respond(
+            self,
+            *,
+            system_prompt: str,
+            messages: Sequence[dict[str, str]],
+        ) -> str:
+            del system_prompt
+            self.requests.append(list(messages))
+            return f"收到: {messages[-1]['content']}"
+
+    responder = StubChatResponder()
+    service = ConsoleService(
+        SQLiteRegistry(tmp_path / "console.db"),
+        chat_responder=responder,
+    )
+
+    with TestClient(create_app(service)) as client:
+        first_response = client.post(
+            "/api/agents/legislative/chat",
+            json={"content": "第一个会话的问题"},
+        )
+        first_conversation_id = first_response.json()["conversation_id"]
+
+        created = client.post(
+            "/api/agents/legislative/conversations",
+            json={"title": "新对话"},
+        )
+        second_conversation_id = created.json()["conversation_id"]
+        second_response = client.post(
+            "/api/agents/legislative/chat",
+            json={
+                "conversation_id": second_conversation_id,
+                "content": "第二个会话的问题",
+            },
+        )
+
+        conversations = client.get("/api/agents/legislative/conversations").json()
+        first_history = client.get(
+            "/api/agents/legislative/chat",
+            params={"conversation_id": first_conversation_id},
+        ).json()
+        second_history = client.get(
+            "/api/agents/legislative/chat",
+            params={"conversation_id": second_conversation_id},
+        ).json()
+        rejected = client.get(
+            "/api/agents/judicial/chat",
+            params={"conversation_id": second_conversation_id},
+        )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert [item["title"] for item in conversations] == [
+        "第二个会话的问题",
+        "第一个会话的问题",
+    ]
+    assert [item["message_count"] for item in conversations] == [2, 2]
+    assert {item["conversation_id"] for item in first_history} == {first_conversation_id}
+    assert {item["conversation_id"] for item in second_history} == {second_conversation_id}
+    assert [item["content"] for item in first_history] == [
+        "第一个会话的问题",
+        "收到: 第一个会话的问题",
+    ]
+    assert [item["content"] for item in second_history] == [
+        "第二个会话的问题",
+        "收到: 第二个会话的问题",
+    ]
+    assert [len(request) for request in responder.requests] == [1, 1]
+    assert rejected.status_code == 400
+    assert "does not belong" in rejected.json()["detail"]
+
+
+def test_registry_migrates_existing_chat_history_to_a_conversation(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "legacy.db"
+    message = {
+        "message_id": "chat_legacy",
+        "context": "kind-legacy",
+        "agent_id": "legislative",
+        "sender": "operator",
+        "content": "已有消息",
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            CREATE TABLE chat_messages (
+                message_id TEXT PRIMARY KEY,
+                context TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                payload TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_messages
+                (message_id, context, agent_id, sender, created_at, payload)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                message["message_id"],
+                message["context"],
+                message["agent_id"],
+                message["sender"],
+                message["created_at"],
+                json.dumps(message, ensure_ascii=False),
+            ),
+        )
+
+    registry = SQLiteRegistry(database)
+    conversations = registry.list_chat_conversations(
+        context="kind-legacy",
+        agent_id="legislative",
+    )
+    migrated = conversations[0]
+    history = registry.list_chat_messages(
+        context="kind-legacy",
+        agent_id="legislative",
+        conversation_id=migrated["conversation_id"],
+    )
+
+    assert migrated["title"] == "历史对话"
+    assert migrated["message_count"] == 1
+    assert history[0]["content"] == "已有消息"
+    assert history[0]["conversation_id"] == migrated["conversation_id"]
 
 
 def test_evaluation_schedule_supports_cron_and_timezone(tmp_path: Path) -> None:
