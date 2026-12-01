@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from typing import Any, cast
 
 from kubernetes import config as kubernetes_config
@@ -18,6 +19,9 @@ from sreseed.console.models import (
     AgentMessage,
     AgentView,
     ClusterView,
+    EvaluationSchedule,
+    EvaluationScheduleMode,
+    EvaluationScheduleRequest,
     Overview,
     PromotionRequest,
     ReportSummary,
@@ -34,6 +38,7 @@ from sreseed.console.narratives import (
     parent_drill_narrative,
     task_command_narrative,
 )
+from sreseed.console.scheduling import canonical_cron_expression, next_cron_run
 from sreseed.control_plane import validate_knowledge_proposals
 from sreseed.domain import (
     ActionSpec,
@@ -76,6 +81,7 @@ class ConsoleService:
         self._executive = ActorContext(actor_id="sreseed-runtime", plane=AuthorityPlane.EXECUTIVE)
         self._judicial = ActorContext(actor_id="sreseed-evaluator", plane=AuthorityPlane.JUDICIAL)
         self._human = ActorContext(actor_id="console-operator", plane=AuthorityPlane.HUMAN)
+        self._schedule_lock = Lock()
 
     def list_clusters(self) -> list[ClusterView]:
         """List kubeconfig contexts without probing or mutating their clusters."""
@@ -694,6 +700,169 @@ class ConsoleService:
         self.registry.save_evaluation(self._judicial, evaluation)
         return {"evaluation": evaluation.model_dump(mode="json")}
 
+    def get_evaluation_schedule(self, context: str | None = None) -> EvaluationSchedule:
+        selected_context = context or self.context
+        stored = self.registry.get_evaluation_schedule(selected_context)
+        if stored is None:
+            return EvaluationSchedule(
+                context=selected_context,
+                namespace=load_settings().cluster.demo_namespace,
+            )
+        if "interval_minutes" in stored:
+            migrated = self._migrate_legacy_evaluation_schedule(stored)
+            self.registry.save_evaluation_schedule(migrated.model_dump(mode="json"))
+            return migrated
+        return EvaluationSchedule.model_validate(stored)
+
+    def set_evaluation_schedule(self, request: EvaluationScheduleRequest) -> EvaluationSchedule:
+        selected_context = request.context or self.context
+        moment = datetime.now(UTC)
+        cron_expression = canonical_cron_expression(
+            request.schedule_mode,
+            minute=request.minute,
+            hour=request.hour,
+            day_of_week=request.day_of_week,
+            day_of_month=request.day_of_month,
+            custom_expression=request.cron_expression,
+        )
+        with self._schedule_lock:
+            current = self.get_evaluation_schedule(selected_context)
+            next_run_at = (
+                next_cron_run(cron_expression, request.timezone, moment)
+                if request.enabled
+                else None
+            )
+            schedule = EvaluationSchedule(
+                context=selected_context,
+                namespace=request.namespace or current.namespace,
+                schedule_mode=request.schedule_mode,
+                timezone=request.timezone,
+                minute=request.minute,
+                hour=request.hour,
+                day_of_week=request.day_of_week,
+                day_of_month=request.day_of_month,
+                cron_expression=cron_expression,
+                enabled=request.enabled,
+                next_run_at=next_run_at,
+                last_run_at=current.last_run_at,
+                last_status=current.last_status,
+                last_error=None if request.enabled else current.last_error,
+            )
+            self.registry.save_evaluation_schedule(schedule.model_dump(mode="json"))
+        return schedule
+
+    def run_due_evaluations(self, now: datetime | None = None) -> list[str]:
+        moment = now or datetime.now(UTC)
+        moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+        with self._schedule_lock:
+            due = [
+                EvaluationSchedule.model_validate(item)
+                for item in self.registry.list_due_evaluation_schedules(moment.isoformat())
+            ]
+            for schedule in due:
+                self.registry.save_evaluation_schedule(
+                    schedule.model_copy(
+                        update={
+                            "next_run_at": next_cron_run(
+                                schedule.cron_expression,
+                                schedule.timezone,
+                                moment,
+                            )
+                        }
+                    ).model_dump(mode="json")
+                )
+        completed: list[str] = []
+        for schedule in due:
+            completed.append(self._run_scheduled_evaluation(schedule, moment))
+        return completed
+
+    @staticmethod
+    def _migrate_legacy_evaluation_schedule(payload: dict[str, Any]) -> EvaluationSchedule:
+        interval_minutes = int(payload.get("interval_minutes", 5))
+        schedule_mode = EvaluationScheduleMode.DAILY
+        minute = 0
+        hour = 9
+        cron_expression = "0 9 * * *"
+        if interval_minutes < 60:
+            schedule_mode = EvaluationScheduleMode.CRON
+            cron_expression = f"*/{interval_minutes} * * * *"
+        elif interval_minutes == 60:
+            schedule_mode = EvaluationScheduleMode.HOURLY
+            cron_expression = "0 * * * *"
+        return EvaluationSchedule(
+            context=str(payload["context"]),
+            namespace=str(payload["namespace"]),
+            schedule_mode=schedule_mode,
+            timezone="Asia/Shanghai",
+            minute=minute,
+            hour=hour,
+            cron_expression=cron_expression,
+            enabled=False,
+            next_run_at=None,
+            last_run_at=payload.get("last_run_at"),
+            last_status=payload.get("last_status"),
+            last_error=(
+                "定时配置已升级, 请重新选择运行频率并启动"
+                if payload.get("enabled")
+                else payload.get("last_error")
+            ),
+        )
+
+    def _run_scheduled_evaluation(self, schedule: EvaluationSchedule, moment: datetime) -> str:
+        drill = self._latest_replayable_drill(schedule.context, schedule.namespace)
+        status = "skipped"
+        error: str | None = None
+        if drill is None:
+            error = "没有可复评的故障演练报告"
+        else:
+            request_payload = drill.get("request") or {}
+            investigation = (drill.get("result") or {}).get("investigation") or {}
+            try:
+                self.run_task(
+                    TaskRequest(
+                        kind=TaskKind.EVALUATION,
+                        namespace=schedule.namespace,
+                        context=schedule.context,
+                        scheduled=True,
+                        package_id=request_payload.get("package_id"),
+                        report_id=investigation.get("report_id"),
+                        expected_root_cause_service_id=(
+                            f"{request_payload.get('namespace')}/{request_payload.get('deployment')}"
+                        ),
+                        expected_fault_type="deployment_scaled_to_zero",
+                    )
+                )
+                status = "succeeded"
+            except ConsoleError as exc:
+                status = "failed"
+                error = str(exc)
+        current = self.get_evaluation_schedule(schedule.context)
+        self.registry.save_evaluation_schedule(
+            current.model_copy(
+                update={
+                    "last_run_at": moment,
+                    "last_status": status,
+                    "last_error": error,
+                }
+            ).model_dump(mode="json")
+        )
+        return status
+
+    def _latest_replayable_drill(self, context: str, namespace: str) -> dict[str, Any] | None:
+        for task in self.registry.list_tasks(limit=1000):
+            request = task.get("request") or {}
+            investigation = (task.get("result") or {}).get("investigation") or {}
+            if task.get("kind") != TaskKind.DRILL.value or task.get("status") != "succeeded":
+                continue
+            if request.get("context") not in {None, context}:
+                continue
+            if request.get("namespace") != namespace:
+                continue
+            if request.get("replicas") != 0 or not investigation.get("report_id"):
+                continue
+            return task
+        return None
+
     def _dedicated_packages(self, context: str) -> list[AgentPackage]:
         selected: dict[str, AgentPackage] = {}
         for package in self._packages_for_context(context):
@@ -799,6 +968,6 @@ class ConsoleService:
             TaskKind.INSPECTION: "手动巡检",
             TaskKind.DRILL: "故障演练",
             TaskKind.CHILD_AGENT: "创建子 Agent",
-            TaskKind.EVALUATION: "手动评测",
+            TaskKind.EVALUATION: "定时评测" if request.scheduled else "手动评测",
         }
         return titles[request.kind]

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from sreseed.console.models import PromotionRequest, TaskRequest
+from sreseed.console.models import EvaluationScheduleRequest, PromotionRequest, TaskRequest
+from sreseed.console.scheduling import available_timezone_names
 from sreseed.console.service import ConsoleError, ConsoleService
 from sreseed.policies import PolicyViolationError
 from sreseed.settings import load_settings
@@ -18,10 +22,31 @@ from sreseed.storage import AuthorizationError, RegistryError
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    stop = asyncio.Event()
+
+    async def loop() -> None:
+        while not stop.is_set():
+            with suppress(Exception):
+                await asyncio.to_thread(app.state.service.run_due_evaluations)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=1)
+            except TimeoutError:
+                continue
+
+    worker = asyncio.create_task(loop())
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
+
+
 def create_app(service: ConsoleService) -> FastAPI:
     """Build the console API and serve its single-page interface."""
 
-    app = FastAPI(title="SRESeed Console", docs_url="/api/docs")
+    app = FastAPI(title="SRESeed Console", docs_url="/api/docs", lifespan=_lifespan)
     app.state.service = service
 
     @app.exception_handler(ConsoleError)
@@ -109,6 +134,21 @@ def create_app(service: ConsoleService) -> FastAPI:
             "context": context or service.context,
             "services": service.list_services(resolved_namespace, context=context),
         }
+
+    @app.get("/api/evaluation-schedule")
+    def evaluation_schedule(context: str | None = None) -> Any:
+        return service.get_evaluation_schedule(context).model_dump(mode="json")
+
+    @app.get("/api/timezones")
+    def timezones() -> Any:
+        return {
+            "default": "Asia/Shanghai",
+            "timezones": available_timezone_names(),
+        }
+
+    @app.put("/api/evaluation-schedule")
+    def update_evaluation_schedule(request: EvaluationScheduleRequest) -> Any:
+        return service.set_evaluation_schedule(request).model_dump(mode="json")
 
     @app.post("/api/tasks")
     def create_task(request: TaskRequest) -> Any:

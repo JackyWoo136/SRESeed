@@ -168,6 +168,8 @@ def task_command_narrative(task: dict[str, Any]) -> str:
             f"请学习集群中 {namespace} 的运行结构, "
             f"并为 {len(services)} 个微服务分别创建一个只读子 Agent。"
         )
+    if request.get("scheduled"):
+        return "请按设定频率, 对最近一次故障调查执行独立评测。"
     return "请使用已保存的隐藏真值, 对最近一次故障调查执行独立评测。"
 
 

@@ -7,8 +7,13 @@ from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from sreseed.console.scheduling import (
+    canonical_cron_expression,
+    normalize_cron_expression,
+    validate_timezone_name,
+)
 from sreseed.domain.models import StrictModel
 from sreseed.settings import load_settings
 
@@ -29,10 +34,19 @@ class TaskStatus(StrEnum):
     FAILED = "failed"
 
 
+class EvaluationScheduleMode(StrEnum):
+    HOURLY = "hourly"
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+    CRON = "cron"
+
+
 class TaskRequest(StrictModel):
     kind: TaskKind
     namespace: str = Field(default_factory=lambda: load_settings().cluster.demo_namespace)
     context: str | None = None
+    scheduled: bool = False
     package_id: str | None = None
     system_id: str = "demo-shop"
     domain: str | None = None
@@ -66,6 +80,64 @@ class AgentView(StrictModel):
     services: list[str] = Field(default_factory=list)
     operations_skill_count: int = Field(default=0, ge=0)
     cluster_context: str | None = None
+
+
+class EvaluationSchedule(StrictModel):
+    context: str = Field(min_length=1)
+    namespace: str = Field(min_length=1)
+    schedule_mode: EvaluationScheduleMode = EvaluationScheduleMode.DAILY
+    timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=100)
+    minute: int = Field(default=0, ge=0, le=59)
+    hour: int = Field(default=9, ge=0, le=23)
+    day_of_week: int = Field(default=1, ge=0, le=6)
+    day_of_month: int = Field(default=1, ge=1, le=31)
+    cron_expression: str = Field(default="0 9 * * *", min_length=1, max_length=100)
+    enabled: bool = False
+    next_run_at: datetime | None = None
+    last_run_at: datetime | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+
+    @model_validator(mode="after")
+    def schedule_is_consistent(self) -> EvaluationSchedule:
+        validate_timezone_name(self.timezone)
+        expected = canonical_cron_expression(
+            self.schedule_mode,
+            minute=self.minute,
+            hour=self.hour,
+            day_of_week=self.day_of_week,
+            day_of_month=self.day_of_month,
+            custom_expression=self.cron_expression,
+        )
+        if normalize_cron_expression(self.cron_expression) != expected:
+            raise ValueError("cron_expression does not match the selected schedule mode")
+        return self
+
+
+class EvaluationScheduleRequest(StrictModel):
+    context: str | None = None
+    namespace: str | None = None
+    schedule_mode: EvaluationScheduleMode = EvaluationScheduleMode.DAILY
+    timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=100)
+    minute: int = Field(default=0, ge=0, le=59)
+    hour: int = Field(default=9, ge=0, le=23)
+    day_of_week: int = Field(default=1, ge=0, le=6)
+    day_of_month: int = Field(default=1, ge=1, le=31)
+    cron_expression: str = Field(default="0 9 * * *", min_length=1, max_length=100)
+    enabled: bool
+
+    @model_validator(mode="after")
+    def schedule_is_valid(self) -> EvaluationScheduleRequest:
+        validate_timezone_name(self.timezone)
+        canonical_cron_expression(
+            self.schedule_mode,
+            minute=self.minute,
+            hour=self.hour,
+            day_of_week=self.day_of_week,
+            day_of_month=self.day_of_month,
+            custom_expression=self.cron_expression,
+        )
+        return self
 
 
 class ClusterView(StrictModel):

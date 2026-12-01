@@ -138,6 +138,13 @@ class SQLiteRegistry:
                     created_at TEXT NOT NULL,
                     payload TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS evaluation_schedules (
+                    context TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL,
+                    next_run_at TEXT,
+                    payload TEXT NOT NULL
+                );
                 """
             )
 
@@ -570,6 +577,47 @@ class SQLiteRegistry:
                 LIMIT ?
                 """,
                 (limit,),
+            ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def save_evaluation_schedule(self, payload: dict[str, Any]) -> None:
+        context = str(payload["context"])
+        next_run_at = payload.get("next_run_at")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO evaluation_schedules (context, enabled, next_run_at, payload)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(context) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    next_run_at = excluded.next_run_at,
+                    payload = excluded.payload
+                """,
+                (
+                    context,
+                    1 if payload.get("enabled") else 0,
+                    None if next_run_at is None else str(next_run_at),
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                ),
+            )
+
+    def get_evaluation_schedule(self, context: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM evaluation_schedules WHERE context = ?",
+                (context,),
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def list_due_evaluation_schedules(self, now_iso: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT payload FROM evaluation_schedules
+                WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+                ORDER BY next_run_at
+                """,
+                (now_iso,),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 

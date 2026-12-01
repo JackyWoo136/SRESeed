@@ -369,6 +369,140 @@
     }
     .target-select { width: min(280px, 34vw); height: 32px; padding: 0 8px; font-size: 12px; }
     .action-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .schedule-entry {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+    }
+    #schedule-status {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    #schedule-open { min-width: 108px; min-height: 36px; }
+    .schedule-dialog {
+      width: min(520px, calc(100vw - 32px));
+      padding: 0;
+      color: var(--ink);
+      background: #fff;
+      border: 0;
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+    }
+    .schedule-dialog::backdrop { background: rgba(31, 35, 41, .32); }
+    .schedule-form { padding: 18px 18px 16px; }
+    .schedule-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .schedule-heading strong { font-size: 16px; }
+    .schedule-close {
+      width: 30px;
+      height: 30px;
+      color: #687078;
+      background: #f4f6f5;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    #schedule-form-notice {
+      margin: 10px 0 0;
+      font-size: 12px;
+    }
+    #schedule-form-notice.ok { color: var(--green-dark); }
+    #schedule-form-notice.bad { color: var(--danger); }
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    #schedule-toggle { min-width: 132px; min-height: 36px; }
+    .schedule-label {
+      margin: 16px 0 0;
+      color: #555d66;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .schedule-tabs {
+      display: inline-flex;
+      margin-top: 8px;
+      padding: 3px;
+      gap: 2px;
+      border-radius: 10px;
+      background: #eef1f5;
+    }
+    .schedule-tab {
+      min-width: 72px;
+      padding: 7px 12px;
+      color: #67707b;
+      background: transparent;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .schedule-tab.active {
+      color: var(--ink);
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(31, 35, 41, .08);
+    }
+    .schedule-tab:disabled { cursor: not-allowed; opacity: .58; }
+    .schedule-fields {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px 14px;
+      margin-top: 11px;
+    }
+    .schedule-field {
+      display: grid;
+      gap: 5px;
+      color: #59616c;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .schedule-field.full { grid-column: 1 / -1; }
+    .schedule-field input,
+    .schedule-field select {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid #dce2df;
+      border-radius: 8px;
+      outline: none;
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .schedule-field input:focus,
+    .schedule-field select:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .1);
+    }
+    .schedule-preview {
+      margin: 9px 0 0;
+      overflow: hidden;
+      color: #77818d;
+      font-size: 11px;
+      line-height: 1.45;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .schedule-preview code {
+      margin: 0 3px;
+      padding: 2px 5px;
+      color: #59616c;
+      background: #edf0f3;
+      border-radius: 5px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+    }
     .quick-action {
       min-height: 44px;
       padding: 9px 12px;
@@ -403,6 +537,7 @@
       }
       .action-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .target-box span { display: none; }
+      .schedule-tab { min-width: 62px; padding-inline: 9px; }
     }
     @media (max-width: 680px) {
       .app-shell { grid-template-columns: 92px minmax(0, 1fr); }
@@ -415,6 +550,11 @@
       .action-dock { padding-inline: 10px; }
       .quick-action { font-size: 12px; padding-inline: 6px; }
       .action-symbol { display: none; }
+      .schedule-fields { grid-template-columns: 1fr; }
+      .schedule-field.full { grid-column: auto; }
+      .schedule-tabs { width: 100%; overflow-x: auto; }
+      .schedule-tab { min-width: 76px; flex: 1 0 auto; }
+      .schedule-entry { align-items: stretch; flex-direction: column; }
     }
   </style>
 </head>
@@ -486,9 +626,74 @@
             <span class="action-symbol">◇</span>立即评测
           </button>
         </div>
+        <div class="schedule-entry">
+          <span id="schedule-status">定时评测未启动</span>
+          <button id="schedule-open" class="quick-action" type="button">定时评测</button>
+        </div>
       </footer>
     </main>
   </div>
+  <dialog class="schedule-dialog" id="schedule-dialog" aria-labelledby="schedule-title">
+    <form class="schedule-form" id="schedule-form">
+      <div class="schedule-header">
+        <div class="schedule-heading">
+          <strong id="schedule-title">定时评测</strong>
+        </div>
+        <button class="schedule-close" id="schedule-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <p id="schedule-form-notice" hidden></p>
+      <p class="schedule-label">运行频率</p>
+          <div class="schedule-tabs" role="tablist" aria-label="定时评测频率">
+            <button class="schedule-tab" type="button" data-schedule-mode="hourly">每小时</button>
+            <button class="schedule-tab active" type="button" data-schedule-mode="daily">每天</button>
+            <button class="schedule-tab" type="button" data-schedule-mode="weekly">每周</button>
+            <button class="schedule-tab" type="button" data-schedule-mode="monthly">每月</button>
+            <button class="schedule-tab" type="button" data-schedule-mode="cron">自定义 Cron</button>
+          </div>
+          <div class="schedule-fields">
+            <label class="schedule-field" id="schedule-hour-field">
+              <span>小时（0–23）</span>
+              <input id="schedule-hour" type="number" min="0" max="23" value="9" aria-label="运行小时">
+            </label>
+            <label class="schedule-field" id="schedule-minute-field">
+              <span>分钟（0–59）</span>
+              <input id="schedule-minute" type="number" min="0" max="59" value="0" aria-label="运行分钟">
+            </label>
+            <label class="schedule-field" id="schedule-weekday-field" hidden>
+              <span>星期</span>
+              <select id="schedule-weekday" aria-label="运行星期">
+                <option value="1">星期一</option>
+                <option value="2">星期二</option>
+                <option value="3">星期三</option>
+                <option value="4">星期四</option>
+                <option value="5">星期五</option>
+                <option value="6">星期六</option>
+                <option value="0">星期日</option>
+              </select>
+            </label>
+            <label class="schedule-field" id="schedule-monthday-field" hidden>
+              <span>日期（1–31）</span>
+              <input id="schedule-monthday" type="number" min="1" max="31" value="1" aria-label="每月运行日期">
+            </label>
+            <label class="schedule-field full" id="schedule-cron-field" hidden>
+              <span>Cron 表达式（分 时 日 月 周）</span>
+              <input id="schedule-cron" value="0 9 * * *" spellcheck="false" aria-label="自定义 Cron 表达式">
+            </label>
+            <label class="schedule-field full">
+              <span>时区</span>
+              <select id="schedule-timezone" aria-label="运行时区">
+                <option value="Asia/Shanghai">北京时间（Asia/Shanghai）</option>
+                <option value="UTC">UTC</option>
+              </select>
+            </label>
+          </div>
+          <p class="schedule-preview" id="schedule-preview">每天 09:00 · cron <code>0 9 * * *</code> · Asia/Shanghai</p>
+          <div class="dialog-actions">
+            <button class="quick-action" id="schedule-cancel" type="button">取消</button>
+            <button class="quick-action primary" id="schedule-toggle" type="submit">启动定时评测</button>
+          </div>
+    </form>
+  </dialog>
   <script>
     const elements = {
       cluster: document.querySelector("#cluster-select"),
@@ -503,7 +708,22 @@
       connection: document.querySelector("#connection-status"),
       notice: document.querySelector("#notice"),
       target: document.querySelector("#target-select"),
-      conversation: document.querySelector("#conversation")
+      conversation: document.querySelector("#conversation"),
+      scheduleHour: document.querySelector("#schedule-hour"),
+      scheduleMinute: document.querySelector("#schedule-minute"),
+      scheduleWeekday: document.querySelector("#schedule-weekday"),
+      scheduleMonthday: document.querySelector("#schedule-monthday"),
+      scheduleCron: document.querySelector("#schedule-cron"),
+      scheduleTimezone: document.querySelector("#schedule-timezone"),
+      scheduleDialog: document.querySelector("#schedule-dialog"),
+      scheduleForm: document.querySelector("#schedule-form"),
+      scheduleFormNotice: document.querySelector("#schedule-form-notice"),
+      scheduleOpen: document.querySelector("#schedule-open"),
+      scheduleClose: document.querySelector("#schedule-close"),
+      scheduleCancel: document.querySelector("#schedule-cancel"),
+      scheduleToggle: document.querySelector("#schedule-toggle"),
+      scheduleStatus: document.querySelector("#schedule-status"),
+      schedulePreview: document.querySelector("#schedule-preview")
     };
 
     const state = {
@@ -515,7 +735,10 @@
       reports: [],
       tasks: [],
       services: [],
-      busy: false
+      busy: false,
+      schedule: null,
+      scheduleMode: "daily",
+      scheduleTimer: null
     };
 
     const roleNames = {
@@ -903,10 +1126,213 @@
       }
     }
 
+    const weekdayNames = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+
+    function scheduleFormValues() {
+      return {
+        mode: state.scheduleMode,
+        hour: Number(elements.scheduleHour.value),
+        minute: Number(elements.scheduleMinute.value),
+        dayOfWeek: Number(elements.scheduleWeekday.value),
+        dayOfMonth: Number(elements.scheduleMonthday.value),
+        cronExpression: elements.scheduleCron.value.trim(),
+        timezone: elements.scheduleTimezone.value
+      };
+    }
+
+    function scheduleExpression(values) {
+      if (values.mode === "hourly") return `${values.minute} * * * *`;
+      if (values.mode === "daily") return `${values.minute} ${values.hour} * * *`;
+      if (values.mode === "weekly") {
+        return `${values.minute} ${values.hour} * * ${values.dayOfWeek}`;
+      }
+      if (values.mode === "monthly") {
+        return `${values.minute} ${values.hour} ${values.dayOfMonth} * *`;
+      }
+      return values.cronExpression;
+    }
+
+    function scheduleDescription(values) {
+      const time = `${String(values.hour).padStart(2, "0")}:${String(values.minute).padStart(2, "0")}`;
+      if (values.mode === "hourly") {
+        return `每小时第 ${String(values.minute).padStart(2, "0")} 分`;
+      }
+      if (values.mode === "daily") return `每天 ${time}`;
+      if (values.mode === "weekly") return `每周${weekdayNames[values.dayOfWeek].slice(2)} ${time}`;
+      if (values.mode === "monthly") return `每月 ${values.dayOfMonth} 日 ${time}`;
+      return "自定义 Cron";
+    }
+
+    function formatScheduleTime(value, timezone) {
+      if (!value) return "";
+      return new Intl.DateTimeFormat("zh-CN", {
+        timeZone: timezone,
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(new Date(value));
+    }
+
+    function renderSchedulePreview() {
+      const values = scheduleFormValues();
+      const expression = scheduleExpression(values);
+      const nextRun = state.schedule?.enabled
+        ? formatScheduleTime(state.schedule.next_run_at, values.timezone)
+        : "";
+      elements.schedulePreview.innerHTML =
+        `${escapeHtml(scheduleDescription(values))} · cron ` +
+        `<code>${escapeHtml(expression || "请输入表达式")}</code> · ` +
+        `${escapeHtml(values.timezone)}${nextRun ? ` · 下次 ${escapeHtml(nextRun)}` : ""}`;
+    }
+
+    function renderScheduleFields() {
+      const mode = state.scheduleMode;
+      const enabled = Boolean(state.schedule?.enabled);
+      document.querySelectorAll("[data-schedule-mode]").forEach((button) => {
+        button.classList.toggle("active", button.dataset.scheduleMode === mode);
+        button.setAttribute("aria-selected", String(button.dataset.scheduleMode === mode));
+        button.disabled = enabled;
+      });
+      document.querySelector("#schedule-hour-field").hidden =
+        !["daily", "weekly", "monthly"].includes(mode);
+      document.querySelector("#schedule-minute-field").hidden = mode === "cron";
+      document.querySelector("#schedule-weekday-field").hidden = mode !== "weekly";
+      document.querySelector("#schedule-monthday-field").hidden = mode !== "monthly";
+      document.querySelector("#schedule-cron-field").hidden = mode !== "cron";
+      [
+        elements.scheduleHour,
+        elements.scheduleMinute,
+        elements.scheduleWeekday,
+        elements.scheduleMonthday,
+        elements.scheduleCron,
+        elements.scheduleTimezone
+      ].forEach((control) => {
+        control.disabled = enabled;
+      });
+      renderSchedulePreview();
+    }
+
+    function renderSchedule() {
+      const schedule = state.schedule;
+      const enabled = Boolean(schedule?.enabled);
+      state.scheduleMode = schedule?.schedule_mode || "daily";
+      elements.scheduleHour.value = schedule?.hour ?? 9;
+      elements.scheduleMinute.value = schedule?.minute ?? 0;
+      elements.scheduleWeekday.value = schedule?.day_of_week ?? 1;
+      elements.scheduleMonthday.value = schedule?.day_of_month ?? 1;
+      elements.scheduleCron.value = schedule?.cron_expression || "0 9 * * *";
+      if (schedule?.timezone) {
+        if (![...elements.scheduleTimezone.options].some((item) => item.value === schedule.timezone)) {
+          elements.scheduleTimezone.add(new Option(schedule.timezone, schedule.timezone));
+        }
+        elements.scheduleTimezone.value = schedule.timezone;
+      }
+      elements.scheduleToggle.textContent = enabled ? "停止定时评测" : "启动定时评测";
+      elements.scheduleToggle.classList.toggle("primary", !enabled);
+      elements.scheduleStatus.textContent = enabled
+        ? `已启用 · 下次 ${formatScheduleTime(schedule.next_run_at, schedule.timezone)}`
+        : "定时评测未启动";
+      renderScheduleFields();
+    }
+
+    async function loadSchedule() {
+      if (!state.context) return;
+      state.schedule = await api(`/api/evaluation-schedule?${query({ context: state.context })}`);
+      renderSchedule();
+    }
+
+    async function toggleSchedule() {
+      const enabled = !state.schedule?.enabled;
+      const values = scheduleFormValues();
+      const inRange = (value, minimum, maximum) =>
+        Number.isInteger(value) && value >= minimum && value <= maximum;
+      if (
+        !inRange(values.hour, 0, 23)
+        || !inRange(values.minute, 0, 59)
+        || !inRange(values.dayOfWeek, 0, 6)
+        || !inRange(values.dayOfMonth, 1, 31)
+      ) {
+        showScheduleForm("请检查小时、分钟、星期和日期的取值范围。", true);
+        return;
+      }
+      if (values.mode === "cron" && values.cronExpression.split(/\s+/).length !== 5) {
+        showScheduleForm("自定义 Cron 必须包含 5 个字段：分、时、日、月、周。", true);
+        return;
+      }
+      try {
+        state.schedule = await api("/api/evaluation-schedule", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            context: state.context,
+            namespace: elements.namespace.value.trim() || "default",
+            schedule_mode: values.mode,
+            timezone: values.timezone,
+            minute: values.minute,
+            hour: values.hour,
+            day_of_week: values.dayOfWeek,
+            day_of_month: values.dayOfMonth,
+            cron_expression: values.cronExpression || scheduleExpression(values),
+            enabled
+          })
+        });
+        renderSchedule();
+        elements.scheduleDialog.close();
+        show(enabled
+          ? `已启动定时评测：${scheduleDescription(values)}（${values.timezone}）。`
+          : "已停止定时评测。");
+      } catch (error) {
+        showScheduleForm(error.message, true);
+      }
+    }
+
+    function showScheduleForm(message, bad = false) {
+      elements.scheduleFormNotice.hidden = false;
+      elements.scheduleFormNotice.className = bad ? "bad" : "ok";
+      elements.scheduleFormNotice.textContent = message;
+    }
+
+    function openScheduleForm() {
+      renderSchedule();
+      elements.scheduleFormNotice.hidden = true;
+      elements.scheduleFormNotice.textContent = "";
+      if (!elements.scheduleDialog.open) elements.scheduleDialog.showModal();
+    }
+
+    async function watchSchedule() {
+      if (!state.schedule?.enabled) return;
+      const previous = state.schedule.last_run_at;
+      try {
+        await loadSchedule();
+      } catch {
+        return;
+      }
+      if (state.schedule?.last_run_at && state.schedule.last_run_at !== previous) {
+        await refreshWorkspace("judicial").catch(() => {});
+        const status = state.schedule.last_status;
+        show(status === "succeeded"
+          ? "定时评测已完成，报告已进入评测 Agent 会话。"
+          : `定时评测${status === "skipped" ? "跳过" : "失败"}: ${state.schedule.last_error || "未知原因"}`,
+          status !== "succeeded");
+      }
+    }
+
     async function bootstrap() {
       try {
-        const payload = await api("/api/clusters");
+        const [payload, timezonePayload] = await Promise.all([
+          api("/api/clusters"),
+          api("/api/timezones")
+        ]);
         state.clusters = payload.clusters;
+        elements.scheduleTimezone.innerHTML = timezonePayload.timezones.map((timezone) => {
+          const label = timezone === "Asia/Shanghai"
+            ? "北京时间（Asia/Shanghai）"
+            : timezone;
+          return `<option value="${escapeHtml(timezone)}">${escapeHtml(label)}</option>`;
+        }).join("");
+        elements.scheduleTimezone.value = timezonePayload.default;
         if (payload.default_namespace) elements.namespace.value = payload.default_namespace;
         state.context = payload.default_context
           || state.clusters.find((cluster) => cluster.active)?.context
@@ -917,6 +1343,7 @@
         elements.cluster.value = state.context;
         elements.badge.textContent = `${state.context} / ${elements.namespace.value}`;
         await refreshWorkspace();
+        await loadSchedule();
         show("集群工作台已就绪。");
       } catch (error) {
         show(error.message, true);
@@ -936,6 +1363,7 @@
       show(`正在切换到 ${state.context}...`);
       try {
         await refreshWorkspace();
+        await loadSchedule();
         show(`已切换到 ${state.context}.`);
       } catch (error) {
         show(error.message, true);
@@ -951,6 +1379,37 @@
       }
     });
     elements.target.addEventListener("change", renderActions);
+    document.querySelectorAll("[data-schedule-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (state.schedule?.enabled) return;
+        state.scheduleMode = button.dataset.scheduleMode;
+        renderScheduleFields();
+      });
+    });
+    [
+      elements.scheduleHour,
+      elements.scheduleMinute,
+      elements.scheduleWeekday,
+      elements.scheduleMonthday,
+      elements.scheduleCron,
+      elements.scheduleTimezone
+    ].forEach((control) => {
+      control.addEventListener("input", renderSchedulePreview);
+      control.addEventListener("change", renderSchedulePreview);
+    });
+    elements.scheduleOpen.addEventListener("click", openScheduleForm);
+    elements.scheduleForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      toggleSchedule();
+    });
+    elements.scheduleClose.addEventListener("click", () => elements.scheduleDialog.close());
+    elements.scheduleCancel.addEventListener("click", () => elements.scheduleDialog.close());
+    elements.scheduleDialog.addEventListener("click", (event) => {
+      if (event.target === elements.scheduleDialog) elements.scheduleDialog.close();
+    });
+    state.scheduleTimer = setInterval(() => {
+      watchSchedule();
+    }, 5000);
     document.querySelectorAll("[data-action]").forEach((button) => {
       button.addEventListener("click", () => runAction(button.dataset.action));
     });
