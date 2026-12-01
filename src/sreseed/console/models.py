@@ -79,6 +79,7 @@ class AgentView(StrictModel):
     summary: str
     services: list[str] = Field(default_factory=list)
     skill_ids: list[str] = Field(default_factory=list)
+    tool_ids: list[str] = Field(default_factory=list)
     operations_skill_count: int = Field(default=0, ge=0)
     cluster_context: str | None = None
 
@@ -164,6 +165,7 @@ class AgentMessage(StrictModel):
 
 class ChatRequest(StrictModel):
     context: str | None = None
+    namespace: str | None = Field(default=None, min_length=1)
     conversation_id: str | None = Field(
         default=None,
         pattern=r"^conversation_[a-f0-9]+$",

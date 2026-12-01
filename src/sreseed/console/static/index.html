@@ -1251,8 +1251,10 @@
         elements.avatar.className = "avatar";
       } else {
         elements.title.textContent = agent.name;
+        const toolCount = (agent.tool_ids || []).length;
         elements.subtitle.textContent =
-          `${roleNames[agent.role] || agent.role} · ${statusNames[agent.stage] || agent.stage} · Skill 约束对话`;
+          `${roleNames[agent.role] || agent.role} · ${statusNames[agent.stage] || agent.stage}` +
+          ` · ${toolCount} 个网关工具 · Skill 约束对话`;
         elements.avatar.textContent = initials(agent);
         elements.avatar.className = `avatar ${avatarClass(agent)}`;
       }
@@ -1711,6 +1713,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             context: state.context,
+            namespace: elements.namespace.value.trim() || "default",
             conversation_id: conversationId,
             content
           })

@@ -24,6 +24,7 @@ from sreseed.console.service import ConsoleError, ConsoleService
 from sreseed.policies import PolicyViolationError
 from sreseed.settings import load_settings
 from sreseed.storage import AuthorizationError, RegistryError
+from sreseed.tools import ToolInvokeRequest
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -89,6 +90,28 @@ def create_app(service: ConsoleService) -> FastAPI:
     @app.get("/api/agents")
     def agents(context: str | None = None) -> Any:
         return [item.model_dump(mode="json") for item in service.list_agents(context=context)]
+
+    @app.get("/api/tool-gateway/agents/{agent_id}/tools")
+    def agent_tools(
+        agent_id: str,
+        context: str | None = None,
+        namespace: str | None = None,
+    ) -> Any:
+        return [
+            item.model_dump(mode="json")
+            for item in service.list_agent_tools(
+                agent_id,
+                context=context,
+                namespace=namespace,
+            )
+        ]
+
+    @app.post("/api/tool-gateway/agents/{agent_id}/invoke")
+    def invoke_agent_tool(
+        agent_id: str,
+        request: ToolInvokeRequest,
+    ) -> Any:
+        return service.invoke_agent_tool(agent_id, request).model_dump(mode="json")
 
     @app.get("/api/agents/{agent_id}/messages")
     def agent_messages(

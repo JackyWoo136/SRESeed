@@ -353,7 +353,9 @@ uv run sreseed console
 
 打开 <http://127.0.0.1:8787>。顶部集群选择器读取本机 kubeconfig context，后续发现、巡检和实验都会显式使用选中的 context。左侧是该集群的父 Agent、评测 Agent 和业务子 Agent；中间是使用 `llm` 配置调用模型的持久化文本对话；右侧是受控任务入口和任务记录。
 
-对话回复由模型生成，不等同于任务执行结果。用户可以从中间区域右上角选择历史对话或开启新对话；每条会话拥有独立上下文，已有的单流聊天记录会自动迁移为“历史对话”。用户消息、当前会话的最近消息和对应 Agent Package 的边界信息会发送到 `llm.base_url` 配置的模型服务。对话端点不向模型提供工具：父 Agent 只讨论系统发现、知识缺口和候选构建；评测 Agent 只讨论评测方法、已有报告和门禁；子 Agent 的系统提示来自其 Agent Package、服务作用域、信任级别和专属运维 Skill，回答必须遵循 SOP，并拒绝超出服务或写权限的请求。对话和会话索引按 kube context 和 Agent 存入 SQLite；隐藏真值不会进入对话上下文。
+对话回复由模型生成，不等同于任务执行结果。用户可以从中间区域右上角选择历史对话或开启新对话；每条会话拥有独立上下文，已有的单流聊天记录会自动迁移为“历史对话”。用户消息、当前会话的最近消息、对应 Agent Package 的边界信息和当前真实工具目录会发送到 `llm.base_url` 配置的模型服务。模型可以在多轮对话中调用统一工具网关：父 Agent 只能读取系统发现结果，评测 Agent 只能列出和读取已有报告，子 Agent 只能在其 Package 授权的服务与 Namespace 内查询工作负载、Service、Pod、Event、有界日志、Kubernetes Metrics 和 Prometheus 指标。子 Agent 的系统提示来自其 Agent Package、服务作用域、信任级别和专属运维 Skill，回答必须遵循 SOP，并拒绝超出服务或写权限的请求。对话和会话索引按 kube context 和 Agent 存入 SQLite；隐藏真值不会进入对话上下文。
+
+统一网关同时提供 `GET /api/tool-gateway/agents/{agent_id}/tools` 工具目录和 `POST /api/tool-gateway/agents/{agent_id}/invoke` 调用接口，HTTP API 与模型内部调用复用同一套角色、Package、Namespace 和服务白名单校验，并写入审计事件。Prometheus 工具只允许选择预定义的请求速率、错误比例、延迟、可用副本、CPU、内存和重启指标，由网关构造作用域化 PromQL；模型不能提交任意 PromQL，也不能执行 Shell、`kubectl` 或写操作。
 
 右侧任务中心提供一键巡检、一键故障演练、创建子 Agent、立即评测和定时评测。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。父 Agent 同时根据该服务的工作负载、依赖和 SLO 写入独立运维 Skill；子 Agent 的调查动作必须按 Skill 中的 SOP 顺序执行。
 
@@ -641,6 +643,7 @@ src/sreseed/
 ├── policies/           # 确定性实验安全策略
 ├── runtime/            # LangGraph RCA子Agent与可选LLM调查规划
 ├── storage/            # SQLite Registry、晋级、回滚和审计
+├── tools/              # 统一只读工具网关、目录、授权与分发
 ├── settings.py         # conf/config.yaml 加载
 ├── artifacts.py        # 原子化 JSON 产物写入
 ├── cluster_cli.py      # 真实集群命令
@@ -703,7 +706,7 @@ SRESEED_RUN_E2E=1 uv run pytest tests/e2e/test_kind_cluster.py -v
 
 当前版本是完整端到端MVP，不是生产级自治运维平台。后续重点是：
 
-1. 让只读子 Agent 查询 Prometheus，并继续接入 Loki 和 OpenTelemetry；当前 Prometheus 只负责采集、记录和可视化；
+1. 在现有只读 Prometheus 网关基础上继续接入 Loki 和 OpenTelemetry，并为生产查询增加独立凭证、限流和熔断；
 2. 使用独立ServiceAccount、NetworkPolicy和服务部署实现基础设施级权限隔离；
 3. 接入Chaos Mesh，扩展延迟、丢包、进程、节点和存储故障；
 4. 建立多场景隐藏回归集、缺陷Agent和评测流程变异测试；

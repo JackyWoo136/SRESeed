@@ -29,7 +29,6 @@ _READ_ONLY_TOOLS: tuple[tuple[str, list[str]], ...] = (
     ("kubernetes.read", ["Deployment", "StatefulSet", "DaemonSet", "Service", "Pod"]),
     ("metrics.query", []),
     ("logs.query", []),
-    ("traces.query", []),
 )
 
 

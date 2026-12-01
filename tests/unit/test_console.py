@@ -232,7 +232,7 @@ def test_child_agent_chat_uses_its_skill_and_persists_messages(tmp_path: Path) -
     assert "May not evaluate its own package" in parent_prompt
     assert "core.evaluator.deterministic" in evaluator_prompt
     assert "deterministic Oracle" in evaluator_prompt
-    assert "隐藏真值也不会注入聊天" in evaluator_prompt
+    assert "隐藏场景真值不会注入聊天" in evaluator_prompt
 
 
 def test_chat_supports_multiple_isolated_conversations(tmp_path: Path) -> None:

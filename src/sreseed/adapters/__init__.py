@@ -7,6 +7,7 @@ from sreseed.adapters.kubernetes import (
     KubernetesExperimentExecutor,
     KubernetesObservationTools,
 )
+from sreseed.adapters.prometheus import PrometheusAdapterError, PrometheusClient
 
 __all__ = [
     "AppliedExperiment",
@@ -14,4 +15,6 @@ __all__ = [
     "KubernetesDiscoveryAdapter",
     "KubernetesExperimentExecutor",
     "KubernetesObservationTools",
+    "PrometheusAdapterError",
+    "PrometheusClient",
 ]
