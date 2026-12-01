@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from sreseed.console.scheduling import (
     canonical_cron_expression,
@@ -78,6 +78,7 @@ class AgentView(StrictModel):
     status: str
     summary: str
     services: list[str] = Field(default_factory=list)
+    skill_ids: list[str] = Field(default_factory=list)
     operations_skill_count: int = Field(default=0, ge=0)
     cluster_context: str | None = None
 
@@ -159,6 +160,28 @@ class AgentMessage(StrictModel):
     created_at: datetime
     report_id: str | None = None
     task_id: str | None = None
+
+
+class ChatRequest(StrictModel):
+    context: str | None = None
+    content: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("content")
+    @classmethod
+    def content_is_not_blank(cls, content: str) -> str:
+        stripped = content.strip()
+        if not stripped:
+            raise ValueError("chat content cannot be blank")
+        return stripped
+
+
+class ChatMessage(StrictModel):
+    message_id: str = Field(default_factory=lambda: f"chat_{uuid4().hex}")
+    context: str = Field(min_length=1)
+    agent_id: str = Field(min_length=1)
+    sender: str = Field(pattern=r"^(agent|operator)$")
+    content: str = Field(min_length=1, max_length=20_000)
+    created_at: datetime = Field(default_factory=_utc_now)
 
 
 class Overview(StrictModel):

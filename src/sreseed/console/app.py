@@ -12,7 +12,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from sreseed.console.models import EvaluationScheduleRequest, PromotionRequest, TaskRequest
+from sreseed.console.models import (
+    ChatRequest,
+    EvaluationScheduleRequest,
+    PromotionRequest,
+    TaskRequest,
+)
 from sreseed.console.scheduling import available_timezone_names
 from sreseed.console.service import ConsoleError, ConsoleService
 from sreseed.policies import PolicyViolationError
@@ -94,6 +99,21 @@ def create_app(service: ConsoleService) -> FastAPI:
             item.model_dump(mode="json")
             for item in service.list_agent_messages(agent_id, context=context, limit=limit)
         ]
+
+    @app.get("/api/agents/{agent_id}/chat")
+    def chat_messages(
+        agent_id: str,
+        context: str | None = None,
+        limit: int = 100,
+    ) -> Any:
+        return [
+            item.model_dump(mode="json")
+            for item in service.list_chat_messages(agent_id, context=context, limit=limit)
+        ]
+
+    @app.post("/api/agents/{agent_id}/chat")
+    def create_chat_message(agent_id: str, request: ChatRequest) -> Any:
+        return service.chat(agent_id, request).model_dump(mode="json")
 
     @app.get("/api/records")
     def records(limit: int = 100) -> Any:

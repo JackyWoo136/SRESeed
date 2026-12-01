@@ -139,6 +139,18 @@ class SQLiteRegistry:
                     payload TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    message_id TEXT PRIMARY KEY,
+                    context TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    sender TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    payload TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS chat_messages_by_conversation
+                ON chat_messages (context, agent_id, created_at);
+
                 CREATE TABLE IF NOT EXISTS evaluation_schedules (
                     context TEXT PRIMARY KEY,
                     enabled INTEGER NOT NULL,
@@ -577,6 +589,72 @@ class SQLiteRegistry:
                 LIMIT ?
                 """,
                 (limit,),
+            ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def save_chat_message(self, actor: ActorContext, message: BaseModel) -> None:
+        payload = message.model_dump(mode="json")
+        sender = str(payload["sender"])
+        allowed = (
+            {AuthorityPlane.HUMAN}
+            if sender == "operator"
+            else {
+                AuthorityPlane.LEGISLATIVE,
+                AuthorityPlane.EXECUTIVE,
+                AuthorityPlane.JUDICIAL,
+            }
+        )
+        self._require(actor, allowed)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO chat_messages
+                    (message_id, context, agent_id, sender, created_at, payload)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(payload["message_id"]),
+                    str(payload["context"]),
+                    str(payload["agent_id"]),
+                    sender,
+                    str(payload["created_at"]),
+                    self._dump(message),
+                ),
+            )
+            self._insert_audit(
+                connection,
+                AuditEvent(
+                    actor=actor,
+                    action="chat.message.recorded",
+                    subject=str(payload["message_id"]),
+                    details={
+                        "agent_id": str(payload["agent_id"]),
+                        "context": str(payload["context"]),
+                        "sender": sender,
+                    },
+                ),
+            )
+
+    def list_chat_messages(
+        self,
+        *,
+        context: str,
+        agent_id: str,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT payload FROM (
+                    SELECT message_id, created_at, payload
+                    FROM chat_messages
+                    WHERE context = ? AND agent_id = ?
+                    ORDER BY created_at DESC, message_id DESC
+                    LIMIT ?
+                )
+                ORDER BY created_at, message_id
+                """,
+                (context, agent_id, limit),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 

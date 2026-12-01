@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,8 +26,11 @@ from sreseed.domain import (
     AgentPackage,
     DiagnosticHypothesis,
     InspectionReport,
+    InvestigationAction,
     InvestigationReport,
     Observation,
+    OperationsSkill,
+    OperationsSOPStep,
     ServiceHealth,
 )
 from sreseed.storage import SQLiteRegistry
@@ -50,13 +54,23 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert "立即评测" in page.text
     assert "启动定时评测" in page.text
     assert 'id="schedule-dialog"' in page.text
+    assert 'id="task-list"' in page.text
+    assert 'id="chat-input"' in page.text
+    assert 'id="chat-send"' in page.text
+    assert "function renderMarkdown" in page.text
+    assert 'class="bubble markdown-body"' in page.text
     assert 'data-schedule-mode="hourly"' in page.text
     assert 'data-schedule-mode="cron"' in page.text
     assert 'id="schedule-timezone"' in page.text
     for kind in ("inspection", "drill", "child_agent", "evaluation"):
         assert f'data-action="{kind}"' in page.text
-    roles = {agent["role"] for agent in overview.json()["agents"]}
+    agents = overview.json()["agents"]
+    roles = {agent["role"] for agent in agents}
     assert roles == {"legislative", "judicial"}
+    assert {agent["skill_ids"][0] for agent in agents} == {
+        "core.evaluator.deterministic",
+        "core.parent.onboarding",
+    }
     assert clusters.json()["default_context"] == "kind-sreseed"
 
 
@@ -126,6 +140,95 @@ def test_child_agent_narrative_explains_service_sop() -> None:
 
     assert "payment 子 Agent 已创建" in narrative
     assert "运维 SOP 为 工作负载 → 服务端点" in narrative
+
+
+def test_child_agent_chat_uses_its_skill_and_persists_messages(tmp_path: Path) -> None:
+    class StubChatResponder:
+        def __init__(self) -> None:
+            self.system_prompt = ""
+            self.messages: list[dict[str, str]] = []
+
+        def respond(
+            self,
+            *,
+            system_prompt: str,
+            messages: Sequence[dict[str, str]],
+        ) -> str:
+            self.system_prompt = system_prompt
+            self.messages = list(messages)
+            return "先按 payment 的只读 SOP 检查工作负载, 再检查服务端点。"
+
+    responder = StubChatResponder()
+    service = ConsoleService(
+        SQLiteRegistry(tmp_path / "console.db"),
+        chat_responder=responder,
+    )
+    fingerprint = "a" * 64
+    skill = OperationsSkill(
+        skill_id="skill_payment",
+        service_id="demo/payment",
+        name="payment operations",
+        profile_fingerprint=fingerprint,
+        purpose="Investigate payment availability without changing resources.",
+        sop=[
+            OperationsSOPStep(
+                step_id="workloads",
+                action=InvestigationAction.INSPECT_WORKLOADS,
+                instruction="Inspect desired and ready replicas.",
+                required_evidence=["desired replicas", "ready replicas"],
+            )
+        ],
+        completion_criteria=["Workload health is supported by evidence."],
+        escalation_conditions=["The evidence is incomplete."],
+        safety_constraints=["Read-only investigation only."],
+    )
+    package = AgentPackage(
+        package_id="pkg_chat_payment",
+        system_id="demo-shop",
+        domain="payment",
+        version="0.1.0",
+        profile_fingerprint=fingerprint,
+        service_ids=["demo/payment"],
+        prompt_template="Follow the payment SOP and cite evidence.",
+        skills=["evidence-grounded-rca"],
+        operations_skills=[skill],
+    )
+    service.registry.save_candidate(service._legislative, package)
+
+    with TestClient(create_app(service)) as client:
+        response = client.post(
+            f"/api/agents/{package.package_id}/chat",
+            json={"content": "payment 现在不可用, 应该先看什么?"},
+        )
+        history = client.get(f"/api/agents/{package.package_id}/chat")
+        child_prompt = responder.system_prompt
+        parent_response = client.post(
+            "/api/agents/legislative/chat",
+            json={"content": "你负责什么?"},
+        )
+        parent_prompt = responder.system_prompt
+        evaluator_response = client.post(
+            "/api/agents/judicial/chat",
+            json={"content": "你负责什么?"},
+        )
+        evaluator_prompt = responder.system_prompt
+
+    assert response.status_code == 200
+    assert parent_response.status_code == 200
+    assert evaluator_response.status_code == 200
+    assert response.json()["sender"] == "agent"
+    assert history.status_code == 200
+    assert [item["sender"] for item in history.json()] == ["operator", "agent"]
+    assert "demo/payment" in child_prompt
+    assert "INSPECT_WORKLOADS".lower() in child_prompt.lower()
+    assert "只读" in child_prompt
+    assert "不得虚构本控制台存在" in child_prompt
+    assert "core.parent.onboarding" in parent_prompt
+    assert "系统发现" in parent_prompt
+    assert "May not evaluate its own package" in parent_prompt
+    assert "core.evaluator.deterministic" in evaluator_prompt
+    assert "deterministic Oracle" in evaluator_prompt
+    assert "隐藏真值也不会注入聊天" in evaluator_prompt
 
 
 def test_evaluation_schedule_supports_cron_and_timezone(tmp_path: Path) -> None:

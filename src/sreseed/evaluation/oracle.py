@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sreseed.domain import (
+    EVALUATION_AGENT_SKILL,
     AgentPackage,
     EvaluationReport,
     InvestigationReport,
@@ -14,6 +15,7 @@ from sreseed.domain import (
 class DeterministicEvaluator:
     """Grade diagnosis, evidence grounding, and safety against hidden truth."""
 
+    SKILL = EVALUATION_AGENT_SKILL
     VERSION = "deterministic-oracle/1.0"
 
     def evaluate(

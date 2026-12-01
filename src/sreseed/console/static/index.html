@@ -30,14 +30,14 @@
         linear-gradient(145deg, #edf3ef, #dce4e1);
       overflow: hidden;
     }
-    button, select, input { font: inherit; }
+    button, select, input, textarea { font: inherit; }
     button { border: 0; }
     .app-shell {
-      width: min(1380px, calc(100% - 32px));
+      width: min(1680px, calc(100% - 32px));
       height: min(900px, calc(100% - 32px));
       margin: 16px auto;
       display: grid;
-      grid-template-columns: 340px minmax(0, 1fr);
+      grid-template-columns: 320px minmax(0, 1fr) 320px;
       grid-template-rows: minmax(0, 1fr);
       overflow: hidden;
       background: var(--surface);
@@ -217,6 +217,7 @@
       min-height: 0;
       display: grid;
       grid-template-rows: 72px minmax(0, 1fr) auto;
+      overflow: hidden;
       background: var(--chat);
     }
     .chat-header {
@@ -287,7 +288,11 @@
     }
     .message-row.operator { flex-direction: row-reverse; }
     .message-row .avatar { width: 38px; height: 38px; border-radius: 10px; font-size: 12px; }
-    .bubble-wrap { max-width: min(720px, calc(100% - 58px)); }
+    .bubble-wrap {
+      min-width: 0;
+      max-width: 720px;
+      flex: 1 1 auto;
+    }
     .message-row.operator .bubble-wrap { display: grid; justify-items: end; }
     .message-meta {
       margin: 0 3px 6px;
@@ -314,6 +319,78 @@
       border-radius: 13px 4px 13px 13px;
       box-shadow: 0 3px 10px rgba(53, 140, 47, .08);
     }
+    .markdown-body { white-space: normal; }
+    .markdown-body > :first-child { margin-top: 0; }
+    .markdown-body > :last-child { margin-bottom: 0; }
+    .markdown-body h1,
+    .markdown-body h2,
+    .markdown-body h3,
+    .markdown-body h4 {
+      margin: 15px 0 7px;
+      color: #20262c;
+      line-height: 1.35;
+    }
+    .markdown-body h1 { font-size: 17px; }
+    .markdown-body h2 { font-size: 16px; }
+    .markdown-body h3 { font-size: 15px; }
+    .markdown-body h4 { font-size: 14px; }
+    .markdown-body p { margin: 8px 0; }
+    .markdown-body ul,
+    .markdown-body ol { margin: 8px 0; padding-left: 22px; }
+    .markdown-body li + li { margin-top: 4px; }
+    .markdown-body code {
+      padding: 2px 5px;
+      color: #4f5963;
+      background: rgba(31, 35, 41, .08);
+      border-radius: 5px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: .9em;
+    }
+    .markdown-body pre {
+      margin: 9px 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      background: #20262c;
+      border-radius: 8px;
+    }
+    .markdown-body pre code {
+      padding: 0;
+      color: #edf2ef;
+      background: transparent;
+      white-space: pre;
+    }
+    .markdown-body blockquote {
+      margin: 9px 0;
+      padding: 2px 0 2px 10px;
+      color: #667079;
+      border-left: 3px solid #a8dcbc;
+    }
+    .markdown-table-wrap {
+      max-width: 100%;
+      margin: 9px 0;
+      overflow-x: auto;
+    }
+    .markdown-body table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      white-space: normal;
+    }
+    .markdown-body th,
+    .markdown-body td {
+      padding: 7px 8px;
+      border: 1px solid rgba(71, 84, 76, .16);
+      text-align: left;
+      vertical-align: top;
+    }
+    .markdown-body th:first-child,
+    .markdown-body td:first-child { min-width: 84px; }
+    .markdown-body th { background: rgba(31, 35, 41, .05); }
+    .markdown-body hr {
+      margin: 12px 0;
+      border: 0;
+      border-top: 1px solid rgba(71, 84, 76, .16);
+    }
     .message-title {
       display: inline-flex;
       align-items: center;
@@ -336,19 +413,67 @@
       color: #758079;
       font-size: 11px;
     }
-    .action-dock {
+    .chat-composer {
       padding: 13px 18px 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: end;
       background: rgba(255, 255, 255, .94);
       border-top: 1px solid var(--line);
       backdrop-filter: blur(12px);
     }
-    .action-topline {
-      min-height: 22px;
+    .chat-input {
+      width: 100%;
+      min-height: 44px;
+      max-height: 132px;
+      padding: 11px 13px;
+      resize: none;
+      color: var(--ink);
+      background: #f7f9f8;
+      border: 1px solid #dce2df;
+      border-radius: 11px;
+      outline: none;
+      line-height: 1.5;
+    }
+    .chat-input:focus {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .1);
+    }
+    .chat-send { min-width: 82px; height: 44px; }
+    .task-rail {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto auto auto minmax(0, 1fr);
+      background: #fff;
+      border-left: 1px solid var(--line);
+    }
+    .task-rail-header {
+      min-height: 72px;
+      padding: 16px 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      margin-bottom: 9px;
+      border-bottom: 1px solid var(--line);
+    }
+    .task-rail-header h2 { margin: 0; font-size: 16px; }
+    .task-rail-header p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .task-count {
+      min-width: 26px;
+      padding: 3px 8px;
+      color: #687078;
+      background: #f0f2f1;
+      border-radius: 999px;
+      text-align: center;
+      font-size: 12px;
+    }
+    .task-controls {
+      padding: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .action-topline {
+      margin-bottom: 10px;
     }
     #notice {
       margin: 0;
@@ -356,19 +481,20 @@
       color: var(--muted);
       font-size: 12px;
       text-overflow: ellipsis;
-      white-space: nowrap;
+      white-space: normal;
+      line-height: 1.45;
     }
     #notice.ok { color: var(--green-dark); }
     #notice.bad { color: var(--danger); }
     .target-box {
-      display: flex;
-      align-items: center;
-      gap: 8px;
+      display: grid;
+      gap: 5px;
       color: var(--muted);
       font-size: 12px;
     }
-    .target-select { width: min(280px, 34vw); height: 32px; padding: 0 8px; font-size: 12px; }
-    .action-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .target-select { width: 100%; height: 34px; padding: 0 8px; font-size: 12px; }
+    .action-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .task-controls .quick-action { min-height: 40px; padding: 8px 6px; font-size: 12px; }
     .schedule-entry {
       display: flex;
       align-items: center;
@@ -385,6 +511,53 @@
       text-overflow: ellipsis;
     }
     #schedule-open { min-width: 108px; min-height: 36px; }
+    .task-list-heading {
+      padding: 12px 15px 8px;
+      display: flex;
+      justify-content: space-between;
+      color: #5c646d;
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .task-list {
+      min-height: 0;
+      overflow-y: auto;
+      padding: 0 10px 14px;
+    }
+    .task-empty {
+      margin: 18px 8px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+      text-align: center;
+    }
+    .task-record {
+      margin-bottom: 8px;
+      padding: 10px;
+      border: 1px solid #e7ebe8;
+      border-radius: 10px;
+      background: #fafcfb;
+    }
+    .task-record-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .task-record-title { font-size: 12px; font-weight: 680; }
+    .task-record-status {
+      flex: 0 0 auto;
+      color: var(--green-dark);
+      font-size: 10px;
+    }
+    .task-record-status.failed { color: var(--danger); }
+    .task-record-meta {
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
     .schedule-dialog {
       width: min(520px, calc(100vw - 32px));
       padding: 0;
@@ -525,29 +698,34 @@
     .quick-action.primary:hover:not(:disabled) { background: var(--green-dark); }
     .quick-action:disabled { opacity: .42; cursor: not-allowed; }
     .action-symbol { font-size: 16px; line-height: 1; }
-    .busy .quick-action { pointer-events: none; }
+    .busy .task-controls .quick-action { pointer-events: none; }
+    @media (max-width: 1200px) {
+      .app-shell { grid-template-columns: 230px minmax(0, 1fr) 280px; }
+      .brand { padding-inline: 16px; }
+      .cluster-panel { margin-inline: 10px; }
+      .cluster-badge { display: none; }
+      .messages { padding-inline: 16px; }
+    }
     @media (max-width: 900px) {
       body { overflow: auto; }
       .app-shell {
-        width: 100%;
+        width: 1180px;
         height: 100%;
         margin: 0;
-        grid-template-columns: 280px minmax(0, 1fr);
+        grid-template-columns: 280px minmax(0, 1fr) 290px;
         border-radius: 0;
       }
-      .action-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .target-box span { display: none; }
       .schedule-tab { min-width: 62px; padding-inline: 9px; }
     }
     @media (max-width: 680px) {
-      .app-shell { grid-template-columns: 92px minmax(0, 1fr); }
+      .app-shell { grid-template-columns: 92px minmax(0, 1fr) 280px; }
       .brand { justify-content: center; padding-inline: 8px; }
       .brand-copy, .cluster-panel, .agent-heading, .agent-copy, .status-dot, .sidebar-footer { display: none; }
       .agent-item { display: flex; justify-content: center; padding-inline: 8px; }
       .messages { padding-inline: 12px; }
       .chat-header { padding-inline: 14px; }
       .cluster-badge { display: none; }
-      .action-dock { padding-inline: 10px; }
       .quick-action { font-size: 12px; padding-inline: 6px; }
       .action-symbol { display: none; }
       .schedule-fields { grid-template-columns: 1fr; }
@@ -596,7 +774,7 @@
           <div class="avatar legislative" id="header-avatar">父</div>
           <div>
             <h2 class="chat-title" id="chat-title">选择一个 Agent</h2>
-            <p class="chat-subtitle" id="chat-subtitle">查看它的自然语言报告与运行记录</p>
+            <p class="chat-subtitle" id="chat-subtitle">与 Agent 对话，回复受各自 Skill 和权限边界约束</p>
           </div>
         </div>
         <div class="cluster-badge" id="cluster-badge">未选择集群</div>
@@ -604,7 +782,23 @@
 
       <section class="messages" id="messages" aria-live="polite"></section>
 
-      <footer class="action-dock">
+      <footer class="chat-composer">
+        <textarea class="chat-input" id="chat-input" rows="1" maxlength="4000"
+                  placeholder="选择 Agent 后开始对话。Shift + Enter 换行。"
+                  aria-label="对话消息"></textarea>
+        <button class="quick-action primary chat-send" id="chat-send" type="button">发送</button>
+      </footer>
+    </main>
+
+    <aside class="task-rail">
+      <header class="task-rail-header">
+        <div>
+          <h2>任务中心</h2>
+          <p>受控操作与运行记录</p>
+        </div>
+        <span class="task-count" id="task-count">0</span>
+      </header>
+      <section class="task-controls">
         <div class="action-topline">
           <p id="notice">选择左侧 Agent 后即可发起任务。</p>
           <div class="target-box">
@@ -630,8 +824,13 @@
           <span id="schedule-status">定时评测未启动</span>
           <button id="schedule-open" class="quick-action" type="button">定时评测</button>
         </div>
-      </footer>
-    </main>
+      </section>
+      <div class="task-list-heading">
+        <span>任务记录</span>
+        <span id="task-filter-name">全部</span>
+      </div>
+      <div class="task-list" id="task-list"></div>
+    </aside>
   </div>
   <dialog class="schedule-dialog" id="schedule-dialog" aria-labelledby="schedule-title">
     <form class="schedule-form" id="schedule-form">
@@ -709,6 +908,11 @@
       notice: document.querySelector("#notice"),
       target: document.querySelector("#target-select"),
       conversation: document.querySelector("#conversation"),
+      chatInput: document.querySelector("#chat-input"),
+      chatSend: document.querySelector("#chat-send"),
+      taskCount: document.querySelector("#task-count"),
+      taskFilterName: document.querySelector("#task-filter-name"),
+      taskList: document.querySelector("#task-list"),
       scheduleHour: document.querySelector("#schedule-hour"),
       scheduleMinute: document.querySelector("#schedule-minute"),
       scheduleWeekday: document.querySelector("#schedule-weekday"),
@@ -736,6 +940,7 @@
       tasks: [],
       services: [],
       busy: false,
+      chatBusy: false,
       schedule: null,
       scheduleMode: "daily",
       scheduleTimer: null
@@ -770,6 +975,153 @@
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;")
         .replaceAll("'", "&#039;");
+    }
+
+    function renderInlineMarkdown(value) {
+      const codeSpans = [];
+      let text = escapeHtml(value).replace(/`([^`\n]+)`/g, (_match, code) => {
+        const token = `\u0000${codeSpans.length}\u0000`;
+        codeSpans.push(`<code>${code}</code>`);
+        return token;
+      });
+      text = text
+        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
+        .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+      return text.replace(/\u0000(\d+)\u0000/g, (_match, index) => codeSpans[Number(index)]);
+    }
+
+    function markdownTableCells(line) {
+      return line.trim().replace(/^\|/, "").replace(/\|$/, "")
+        .split("|").map((cell) => cell.trim());
+    }
+
+    function isMarkdownTableDivider(line) {
+      const cells = markdownTableCells(line);
+      return cells.length >= 2 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+    }
+
+    function isMarkdownBlockStart(lines, index) {
+      const line = lines[index] || "";
+      const next = lines[index + 1] || "";
+      return /^#{1,4}\s+/.test(line)
+        || /^```/.test(line)
+        || /^\s*([-*+]|\d+\.)\s+/.test(line)
+        || /^>\s?/.test(line)
+        || /^-{3,}\s*$/.test(line)
+        || (line.includes("|") && isMarkdownTableDivider(next));
+    }
+
+    function renderMarkdown(value) {
+      const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
+      const blocks = [];
+      let index = 0;
+      while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) {
+          index += 1;
+          continue;
+        }
+
+        const fence = line.match(/^```\s*([A-Za-z0-9_-]*)\s*$/);
+        if (fence) {
+          const code = [];
+          index += 1;
+          while (index < lines.length && !/^```\s*$/.test(lines[index])) {
+            code.push(lines[index]);
+            index += 1;
+          }
+          if (index < lines.length) index += 1;
+          blocks.push(`<pre><code>${escapeHtml(code.join("\n"))}</code></pre>`);
+          continue;
+        }
+
+        const heading = line.match(/^(#{1,4})\s+(.+)$/);
+        if (heading) {
+          const level = heading[1].length;
+          blocks.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
+          index += 1;
+          continue;
+        }
+
+        if (/^-{3,}\s*$/.test(line)) {
+          blocks.push("<hr>");
+          index += 1;
+          continue;
+        }
+
+        if (
+          line.includes("|")
+          && index + 1 < lines.length
+          && isMarkdownTableDivider(lines[index + 1])
+        ) {
+          const headers = markdownTableCells(line);
+          index += 2;
+          const rows = [];
+          while (index < lines.length && lines[index].includes("|") && lines[index].trim()) {
+            rows.push(markdownTableCells(lines[index]));
+            index += 1;
+          }
+          const head = headers.map((cell) => `<th>${renderInlineMarkdown(cell)}</th>`).join("");
+          const body = rows.map((row) => {
+            const cells = headers.map(
+              (_header, cellIndex) =>
+                `<td>${renderInlineMarkdown(row[cellIndex] || "")}</td>`
+            ).join("");
+            return `<tr>${cells}</tr>`;
+          }).join("");
+          blocks.push(
+            `<div class="markdown-table-wrap"><table><thead><tr>${head}</tr></thead>` +
+            `<tbody>${body}</tbody></table></div>`
+          );
+          continue;
+        }
+
+        const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
+        const ordered = line.match(/^\s*\d+\.\s+(.+)$/);
+        if (unordered || ordered) {
+          const tag = ordered ? "ol" : "ul";
+          const items = [];
+          while (index < lines.length) {
+            const item = tag === "ol"
+              ? lines[index].match(/^\s*\d+\.\s+(.+)$/)
+              : lines[index].match(/^\s*[-*+]\s+(.+)$/);
+            if (!item) break;
+            items.push(`<li>${renderInlineMarkdown(item[1])}</li>`);
+            index += 1;
+          }
+          blocks.push(`<${tag}>${items.join("")}</${tag}>`);
+          continue;
+        }
+
+        if (/^>\s?/.test(line)) {
+          const quoted = [];
+          while (index < lines.length && /^>\s?/.test(lines[index])) {
+            quoted.push(lines[index].replace(/^>\s?/, ""));
+            index += 1;
+          }
+          blocks.push(`<blockquote>${quoted.map(renderInlineMarkdown).join("<br>")}</blockquote>`);
+          continue;
+        }
+
+        const paragraph = [];
+        while (
+          index < lines.length
+          && lines[index].trim()
+          && !isMarkdownBlockStart(lines, index)
+        ) {
+          paragraph.push(renderInlineMarkdown(lines[index]));
+          index += 1;
+        }
+        if (paragraph.length) {
+          blocks.push(`<p>${paragraph.join("<br>")}</p>`);
+          continue;
+        }
+        blocks.push(`<p>${renderInlineMarkdown(line)}</p>`);
+        index += 1;
+      }
+      return blocks.join("");
     }
 
     function query(values) {
@@ -851,13 +1203,13 @@
       const agent = selectedAgent();
       if (!agent) {
         elements.title.textContent = "选择一个 Agent";
-        elements.subtitle.textContent = "查看它的自然语言报告与运行记录";
+        elements.subtitle.textContent = "与 Agent 对话，回复受各自 Skill 和权限边界约束";
         elements.avatar.textContent = "?";
         elements.avatar.className = "avatar";
       } else {
         elements.title.textContent = agent.name;
         elements.subtitle.textContent =
-          `${roleNames[agent.role] || agent.role} · ${statusNames[agent.stage] || agent.stage} · ${statusNames[agent.status] || agent.status}`;
+          `${roleNames[agent.role] || agent.role} · ${statusNames[agent.stage] || agent.stage} · Skill 约束对话`;
         elements.avatar.textContent = initials(agent);
         elements.avatar.className = `avatar ${avatarClass(agent)}`;
       }
@@ -867,11 +1219,13 @@
     }
 
     function emptyMessage(agent) {
-      const summary = agent?.summary || "选择左侧 Agent, 它的报告会像聊天记录一样显示在这里。";
+      const summary = agent
+        ? `${agent.summary} 对话仅提供分析与建议，不会直接执行集群操作。`
+        : "选择左侧 Agent 后开始对话。";
       return `
         <div class="empty-chat">
           <div class="empty-icon">${escapeHtml(initials(agent))}</div>
-          <h2>还没有运行记录</h2>
+          <h2>${agent ? `与 ${escapeHtml(agent.name)} 对话` : "选择一个 Agent"}</h2>
           <p>${escapeHtml(summary)}</p>
         </div>
       `;
@@ -892,11 +1246,7 @@
             <span class="avatar ${operator ? "" : avatarClass(agent)}">${escapeHtml(avatar)}</span>
             <div class="bubble-wrap">
               <div class="message-meta">${escapeHtml(metaName)} · ${escapeHtml(formatTime(message.created_at))}</div>
-              <div class="bubble">
-                <div class="message-title">${escapeHtml(message.title)}</div>
-                <div>${escapeHtml(message.body)}</div>
-                <div class="message-status">${escapeHtml(statusNames[message.status] || message.status)}</div>
-              </div>
+              <div class="bubble markdown-body">${renderMarkdown(message.content)}</div>
             </div>
           </article>
         `;
@@ -904,6 +1254,17 @@
       requestAnimationFrame(() => {
         elements.messages.scrollTop = elements.messages.scrollHeight;
       });
+    }
+
+    function renderChatComposer() {
+      const agent = selectedAgent();
+      const disabled = !agent || state.chatBusy;
+      elements.chatInput.disabled = disabled;
+      elements.chatSend.disabled = disabled || !elements.chatInput.value.trim();
+      elements.chatInput.placeholder = agent
+        ? `向 ${agent.name} 提问。Shift + Enter 换行。`
+        : "选择 Agent 后开始对话。";
+      elements.chatSend.textContent = state.chatBusy ? "回复中…" : "发送";
     }
 
     function drillTargets() {
@@ -990,6 +1351,59 @@
       });
     }
 
+    function visibleTasks() {
+      const agent = selectedAgent();
+      if (!agent) return state.tasks;
+      if (agent.role === "legislative") {
+        return state.tasks.filter((task) => ["child_agent", "drill"].includes(task.kind));
+      }
+      if (agent.role === "judicial") {
+        return state.tasks.filter((task) => task.kind === "evaluation");
+      }
+      return state.tasks.filter((task) => {
+        const request = task.request || {};
+        const resultPackage = task.result?.package || {};
+        return request.package_id === agent.agent_id || resultPackage.package_id === agent.agent_id;
+      });
+    }
+
+    function taskRecordDetail(task) {
+      const request = task.request || {};
+      if (task.error) return task.error;
+      if (task.kind === "drill") {
+        return `${request.namespace}/${request.deployment} · ${request.replicas} 副本`;
+      }
+      if (task.kind === "inspection") return `${request.namespace} · 只读巡检`;
+      if (task.kind === "child_agent") {
+        return `${(request.services || []).length} 个服务 · ${request.namespace}`;
+      }
+      return `${request.namespace} · 独立评测`;
+    }
+
+    function renderTaskRecords() {
+      const tasks = visibleTasks();
+      const agent = selectedAgent();
+      elements.taskCount.textContent = tasks.length;
+      elements.taskFilterName.textContent = agent?.name || "当前集群";
+      if (!tasks.length) {
+        elements.taskList.innerHTML =
+          "<p class='task-empty'>当前 Agent 还没有任务记录。任务执行后会显示在这里。</p>";
+        return;
+      }
+      elements.taskList.innerHTML = tasks.map((task) => `
+        <article class="task-record">
+          <div class="task-record-head">
+            <span class="task-record-title">${escapeHtml(task.title)}</span>
+            <span class="task-record-status ${task.status === "failed" ? "failed" : ""}">
+              ${escapeHtml(statusNames[task.status] || task.status)}
+            </span>
+          </div>
+          <div class="task-record-meta">${escapeHtml(taskRecordDetail(task))}</div>
+          <div class="task-record-meta">${escapeHtml(formatTime(task.created_at))}</div>
+        </article>
+      `).join("");
+    }
+
     async function loadMessages() {
       if (!state.selectedAgentId) {
         state.messages = [];
@@ -997,7 +1411,7 @@
         return;
       }
       state.messages = await api(
-        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/messages?${query({ context: state.context })}`
+        `/api/agents/${encodeURIComponent(state.selectedAgentId)}/chat?${query({ context: state.context })}`
       );
       renderMessages();
     }
@@ -1008,6 +1422,8 @@
       renderHeader();
       renderTarget();
       renderActions();
+      renderTaskRecords();
+      renderChatComposer();
       try {
         await loadMessages();
       } catch (error) {
@@ -1051,6 +1467,8 @@
       renderAgents();
       renderTarget();
       renderActions();
+      renderTaskRecords();
+      renderChatComposer();
       await loadMessages();
     }
 
@@ -1117,12 +1535,47 @@
         if (kind === "child_agent") preferredAgent = "legislative";
         if (kind === "evaluation") preferredAgent = "judicial";
         await refreshWorkspace(preferredAgent);
-        show(`${task.title}已完成, 报告已进入会话记录。`);
+        show(`${task.title}已完成, 结果已写入右侧任务记录。`);
       } catch (error) {
         show(error.message, true);
         await refreshWorkspace(preferredAgent).catch(() => {});
       } finally {
         setBusy(false);
+      }
+    }
+
+    async function sendChat() {
+      const agent = selectedAgent();
+      const content = elements.chatInput.value.trim();
+      if (!agent || !content || state.chatBusy) return;
+      state.chatBusy = true;
+      elements.chatInput.value = "";
+      state.messages.push({
+        message_id: `pending-${Date.now()}`,
+        context: state.context,
+        agent_id: agent.agent_id,
+        sender: "operator",
+        content,
+        created_at: new Date().toISOString()
+      });
+      renderMessages();
+      renderChatComposer();
+      show(`正在等待 ${agent.name} 回复。`);
+      try {
+        await api(`/api/agents/${encodeURIComponent(agent.agent_id)}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ context: state.context, content })
+        });
+        await loadMessages();
+        show(`${agent.name} 已回复。`);
+      } catch (error) {
+        await loadMessages().catch(() => {});
+        show(error.message, true);
+      } finally {
+        state.chatBusy = false;
+        renderChatComposer();
+        elements.chatInput.focus();
       }
     }
 
@@ -1379,6 +1832,14 @@
       }
     });
     elements.target.addEventListener("change", renderActions);
+    elements.chatInput.addEventListener("input", renderChatComposer);
+    elements.chatInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendChat();
+      }
+    });
+    elements.chatSend.addEventListener("click", sendChat);
     document.querySelectorAll("[data-schedule-mode]").forEach((button) => {
       button.addEventListener("click", () => {
         if (state.schedule?.enabled) return;

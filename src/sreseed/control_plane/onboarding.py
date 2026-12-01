@@ -12,6 +12,7 @@ from pydantic import Field
 
 from sreseed.discovery import ManifestProfileBuilder
 from sreseed.domain import (
+    PARENT_AGENT_SKILL,
     AgentPackage,
     ClaimStatus,
     EnvironmentKind,
@@ -106,6 +107,8 @@ class OnboardingState(TypedDict, total=False):
 
 class OnboardingWorkflow:
     """Discover a system, derive claims, and optionally build a child package."""
+
+    SKILL = PARENT_AGENT_SKILL
 
     def __init__(
         self,

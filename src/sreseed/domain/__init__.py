@@ -1,5 +1,16 @@
 """Core domain contracts shared by every SRESeed component."""
 
+from sreseed.domain.core_skills import (
+    CORE_AGENT_SKILLS,
+    EVALUATION_AGENT_SKILL,
+    PARENT_AGENT_SKILL,
+    CoreAgentSkill,
+    CoreAgentSOPStep,
+    CoreAgentTool,
+    CoreToolAccess,
+    get_core_agent_skill,
+    render_core_agent_skill_prompt,
+)
 from sreseed.domain.governance import (
     ActorContext,
     AuditEvent,
@@ -44,6 +55,9 @@ from sreseed.domain.models import (
 )
 
 __all__ = [
+    "CORE_AGENT_SKILLS",
+    "EVALUATION_AGENT_SKILL",
+    "PARENT_AGENT_SKILL",
     "ActionSpec",
     "ActorContext",
     "AgentPackage",
@@ -51,6 +65,10 @@ __all__ = [
     "AuditEvent",
     "AuthorityPlane",
     "ClaimStatus",
+    "CoreAgentSOPStep",
+    "CoreAgentSkill",
+    "CoreAgentTool",
+    "CoreToolAccess",
     "DependencyEdge",
     "DiagnosticHypothesis",
     "EnvironmentKind",
@@ -80,4 +98,6 @@ __all__ = [
     "ToolMode",
     "TrustLevel",
     "Verdict",
+    "get_core_agent_skill",
+    "render_core_agent_skill_prompt",
 ]
