@@ -358,6 +358,10 @@
       border-radius: 10px;
       font-size: 12px;
     }
+    .execution-trace.streaming {
+      border-color: rgba(7, 193, 96, .24);
+      box-shadow: 0 0 0 3px rgba(7, 193, 96, .045);
+    }
     .execution-trace summary {
       min-height: 38px;
       padding: 8px 11px;
@@ -433,6 +437,11 @@
     }
     .trace-event.tool .trace-marker { color: #4565a1; background: #edf2fb; }
     .trace-event.failed .trace-marker { color: #a64f48; background: #faecea; }
+    .trace-event.running .trace-marker {
+      color: #078e49;
+      background: #e4f7ec;
+      animation: trace-pulse 1.1s ease-in-out infinite;
+    }
     .trace-event-head {
       display: flex;
       align-items: baseline;
@@ -458,6 +467,10 @@
       color: #a64f48;
       background: #faecea;
     }
+    .trace-event.running .trace-event-state {
+      color: #078e49;
+      background: #e4f7ec;
+    }
     .trace-event-time {
       margin-left: auto;
       color: #99a0a7;
@@ -482,6 +495,10 @@
       line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
+    }
+    @keyframes trace-pulse {
+      0%, 100% { opacity: .55; transform: scale(.92); }
+      50% { opacity: 1; transform: scale(1); }
     }
     .markdown-body { white-space: normal; }
     .markdown-body > :first-child { margin-top: 0; }
@@ -701,6 +718,20 @@
       border: 1px solid #e7ebe8;
       border-radius: 10px;
       background: #fafcfb;
+      transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+    }
+    .task-record.has-report {
+      cursor: pointer;
+    }
+    .task-record.has-report:hover {
+      border-color: #a8dcbc;
+      background: #f4fbf7;
+      box-shadow: 0 6px 16px rgba(38, 88, 60, .08);
+      transform: translateY(-1px);
+    }
+    .task-record.has-report:focus-visible {
+      outline: 2px solid var(--green);
+      outline-offset: 2px;
     }
     .task-record-head {
       display: flex;
@@ -722,6 +753,179 @@
       line-height: 1.45;
       word-break: break-word;
     }
+    .task-record-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .task-record-link {
+      flex: 0 0 auto;
+      color: var(--green-dark);
+      font-weight: 650;
+    }
+    .report-dialog {
+      width: min(760px, calc(100vw - 32px));
+      max-height: min(780px, calc(100vh - 32px));
+      padding: 0;
+      color: var(--ink);
+      background: #fff;
+      border: 0;
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+    }
+    .report-dialog::backdrop { background: rgba(31, 35, 41, .38); }
+    .report-panel {
+      max-height: min(780px, calc(100vh - 32px));
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .report-header {
+      padding: 18px 20px 16px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .report-heading { min-width: 0; }
+    .report-kicker {
+      margin: 0 0 5px;
+      color: var(--green-dark);
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: .08em;
+    }
+    .report-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .report-title-row h2 {
+      margin: 0;
+      font-size: 19px;
+      letter-spacing: -.01em;
+    }
+    .report-status {
+      padding: 3px 7px;
+      color: #4d7b62;
+      background: #e9f5ee;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .report-status.bad { color: #a64f48; background: #faecea; }
+    .report-status.neutral { color: #687078; background: #eef1f3; }
+    .report-subtitle {
+      margin: 6px 0 0;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .report-close {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 auto;
+      color: #687078;
+      background: #f4f6f5;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .report-close:hover { color: var(--ink); background: #e9edeb; }
+    .report-body {
+      min-height: 180px;
+      padding: 18px 20px 22px;
+      overflow-y: auto;
+    }
+    .report-loading,
+    .report-error {
+      min-height: 180px;
+      display: grid;
+      place-items: center;
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+    .report-error { color: var(--danger); }
+    .report-facts {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+      margin-bottom: 18px;
+    }
+    .report-fact {
+      min-width: 0;
+      padding: 10px 11px;
+      background: #f5f8f6;
+      border: 1px solid #ebefec;
+      border-radius: 10px;
+    }
+    .report-fact-label {
+      display: block;
+      margin-bottom: 4px;
+      color: #818992;
+      font-size: 10px;
+    }
+    .report-fact-value {
+      display: block;
+      overflow: hidden;
+      color: #343b42;
+      font-size: 12px;
+      font-weight: 680;
+      line-height: 1.45;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .report-section + .report-section { margin-top: 20px; }
+    .report-section-title {
+      margin: 0 0 9px;
+      color: #424a52;
+      font-size: 12px;
+      font-weight: 750;
+    }
+    .report-narrative {
+      padding: 13px 15px;
+      color: #414950;
+      background: #f7f9f8;
+      border-left: 3px solid #8bd4aa;
+      border-radius: 0 10px 10px 0;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    .report-evidence-list { display: grid; gap: 8px; }
+    .report-evidence {
+      padding: 11px 12px;
+      border: 1px solid #e6ebe8;
+      border-radius: 10px;
+      background: #fff;
+    }
+    .report-evidence-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: #4b535b;
+      font-size: 11px;
+    }
+    .report-evidence-head span { color: #9299a1; font-size: 10px; }
+    .report-evidence p {
+      margin: 7px 0 6px;
+      color: #59616a;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .report-evidence code,
+    .report-id {
+      color: #8a929a;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 10px;
+      word-break: break-all;
+    }
+    .report-id { margin: 18px 0 0; }
     .schedule-dialog {
       width: min(520px, calc(100vw - 32px));
       padding: 0;
@@ -898,6 +1102,7 @@
       .schedule-tabs { width: 100%; overflow-x: auto; }
       .schedule-tab { min-width: 76px; flex: 1 0 auto; }
       .schedule-entry { align-items: stretch; flex-direction: column; }
+      .report-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -1066,6 +1271,22 @@
           </div>
     </form>
   </dialog>
+  <dialog class="report-dialog" id="report-dialog" aria-labelledby="report-title">
+    <section class="report-panel">
+      <header class="report-header">
+        <div class="report-heading">
+          <p class="report-kicker" id="report-kicker">任务报告</p>
+          <div class="report-title-row">
+            <h2 id="report-title">故障演练报告</h2>
+            <span class="report-status neutral" id="report-status">加载中</span>
+          </div>
+          <p class="report-subtitle" id="report-subtitle"></p>
+        </div>
+        <button class="report-close" id="report-close" type="button" aria-label="关闭报告">×</button>
+      </header>
+      <div class="report-body" id="report-body" aria-live="polite"></div>
+    </section>
+  </dialog>
   <script>
     const elements = {
       cluster: document.querySelector("#cluster-select"),
@@ -1088,6 +1309,13 @@
       taskCount: document.querySelector("#task-count"),
       taskFilterName: document.querySelector("#task-filter-name"),
       taskList: document.querySelector("#task-list"),
+      reportDialog: document.querySelector("#report-dialog"),
+      reportKicker: document.querySelector("#report-kicker"),
+      reportTitle: document.querySelector("#report-title"),
+      reportStatus: document.querySelector("#report-status"),
+      reportSubtitle: document.querySelector("#report-subtitle"),
+      reportBody: document.querySelector("#report-body"),
+      reportClose: document.querySelector("#report-close"),
       scheduleHour: document.querySelector("#schedule-hour"),
       scheduleMinute: document.querySelector("#schedule-minute"),
       scheduleWeekday: document.querySelector("#schedule-weekday"),
@@ -1119,6 +1347,7 @@
       busy: false,
       chatBusy: false,
       conversationBusy: false,
+      reportRequestToken: 0,
       schedule: null,
       scheduleMode: "daily",
       scheduleTimer: null
@@ -1315,6 +1544,47 @@
       return body;
     }
 
+    async function streamApi(path, options, onEvent) {
+      const response = await fetch(path, options);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || response.statusText);
+      }
+      if (!response.body) throw new Error("浏览器不支持流式响应。");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const dispatch = (frame) => {
+        if (!frame.trim() || frame.trimStart().startsWith(":")) return;
+        let eventName = "message";
+        const dataLines = [];
+        frame.split("\n").forEach((line) => {
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        });
+        if (!dataLines.length) return;
+        onEvent(eventName, JSON.parse(dataLines.join("\n")));
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        buffer = buffer.replaceAll("\r\n", "\n");
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          dispatch(buffer.slice(0, boundary));
+          buffer = buffer.slice(boundary + 2);
+          boundary = buffer.indexOf("\n\n");
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) dispatch(buffer);
+    }
+
     function selectedAgent() {
       return state.agents.find((agent) => agent.agent_id === state.selectedAgentId) || null;
     }
@@ -1444,7 +1714,7 @@
       return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0)} s`;
     }
 
-    function renderExecutionTrace(rawTrace) {
+    function renderExecutionTrace(rawTrace, streaming = false) {
       const trace = Array.isArray(rawTrace) ? rawTrace : [];
       if (!trace.length) return "";
       const rounds = Math.max(...trace.map((event) => Number(event.round) || 1));
@@ -1460,17 +1730,23 @@
       ].join(" · ");
       const events = trace.map((event) => {
         const kind = event.kind === "tool" ? "tool" : "analysis";
-        const status = event.status === "failed"
-          ? "failed"
-          : event.status === "succeeded"
-            ? "succeeded"
-            : "completed";
-        const marker = status === "failed" ? "!" : kind === "tool" ? "ƒ" : "思";
-        const statusLabel = status === "failed"
-          ? "失败"
-          : kind === "tool"
-            ? "成功"
-            : "完成";
+        const status = ["running", "failed", "succeeded"].includes(event.status)
+          ? event.status
+          : "completed";
+        const marker = status === "failed"
+          ? "!"
+          : status === "running"
+            ? "…"
+            : kind === "tool"
+              ? "ƒ"
+              : "思";
+        const statusLabel = status === "running"
+          ? "进行中"
+          : status === "failed"
+            ? "失败"
+            : kind === "tool"
+              ? "成功"
+              : "完成";
         const argumentsValue =
           kind === "tool"
           && event.arguments
@@ -1493,17 +1769,36 @@
         `;
       }).join("");
       return `
-        <details class="execution-trace">
+        <details class="execution-trace ${streaming ? "streaming" : ""}"
+                 ${streaming ? "open" : ""}>
           <summary>
             <span class="trace-summary-main">
               <span class="trace-summary-icon">✦</span>
-              <span>思考与函数调用</span>
+              <span>${streaming ? "正在思考与调用" : "思考与函数调用"}</span>
             </span>
             <span class="trace-summary-meta">${escapeHtml(meta)}</span>
           </summary>
           <div class="trace-events">${events}</div>
         </details>
       `;
+    }
+
+    function upsertTraceEvent(message, event) {
+      if (!Array.isArray(message.trace)) message.trace = [];
+      const key = event.call_id
+        ? `${event.kind}:${event.call_id}`
+        : `${event.kind}:${event.round}:${event.title}`;
+      const index = message.trace.findIndex((item) => {
+        const itemKey = item.call_id
+          ? `${item.kind}:${item.call_id}`
+          : `${item.kind}:${item.round}:${item.title}`;
+        return itemKey === key;
+      });
+      if (index >= 0) {
+        message.trace[index] = event;
+      } else {
+        message.trace.push(event);
+      }
     }
 
     function renderMessages() {
@@ -1516,14 +1811,19 @@
         const operator = message.sender === "operator";
         const avatar = operator ? "我" : initials(agent);
         const metaName = operator ? "控制台操作员" : agent?.name || "Agent";
-        const executionTrace = operator ? "" : renderExecutionTrace(message.trace);
+        const executionTrace = operator
+          ? ""
+          : renderExecutionTrace(message.trace, Boolean(message.streaming));
+        const finalBubble = message.content
+          ? `<div class="bubble markdown-body">${renderMarkdown(message.content)}</div>`
+          : "";
         return `
           <article class="message-row ${operator ? "operator" : "agent"}">
             <span class="avatar ${operator ? "" : avatarClass(agent)}">${escapeHtml(avatar)}</span>
             <div class="bubble-wrap">
               <div class="message-meta">${escapeHtml(metaName)} · ${escapeHtml(formatTime(message.created_at))}</div>
               ${executionTrace}
-              <div class="bubble markdown-body">${renderMarkdown(message.content)}</div>
+              ${finalBubble}
             </div>
           </article>
         `;
@@ -1658,6 +1958,135 @@
       return `${request.namespace} · 独立评测`;
     }
 
+    function taskReportId(task) {
+      if (task.status !== "succeeded") return null;
+      const result = task.result || {};
+      if (task.kind === "drill") return result.investigation?.report_id || null;
+      if (task.kind === "inspection") return result.report?.report_id || null;
+      if (task.kind === "evaluation") return result.evaluation?.report_id || null;
+      return null;
+    }
+
+    function formatPercent(value) {
+      const number = Number(value);
+      if (!Number.isFinite(number)) return "未记录";
+      return `${Math.round(number * 100)}%`;
+    }
+
+    function reportVerdictLabel(value) {
+      return {
+        pass: "评测通过",
+        fail: "评测未通过",
+        review_required: "等待复核"
+      }[value] || "已完成";
+    }
+
+    function reportFact(label, value) {
+      return `
+        <div class="report-fact">
+          <span class="report-fact-label">${escapeHtml(label)}</span>
+          <span class="report-fact-value" title="${escapeHtml(value)}">${escapeHtml(value)}</span>
+        </div>
+      `;
+    }
+
+    function renderReportEvidence(report) {
+      const observations = report.payload?.observations || [];
+      if (!observations.length) return "";
+      return `
+        <section class="report-section">
+          <h3 class="report-section-title">证据记录 · ${observations.length}</h3>
+          <div class="report-evidence-list">
+            ${observations.map((observation, index) => `
+              <article class="report-evidence">
+                <div class="report-evidence-head">
+                  <strong>证据 ${index + 1}</strong>
+                  <span>${escapeHtml(formatTime(observation.observed_at))}</span>
+                </div>
+                <p>${escapeHtml(observation.summary || "未提供证据摘要")}</p>
+                <code>${escapeHtml(observation.source || observation.tool || "")}</code>
+              </article>
+            `).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    function renderTaskReport(task, report) {
+      const request = task.request || {};
+      const result = task.result || {};
+      const payload = report.payload || {};
+      const selected = (payload.hypotheses || []).find(
+        (hypothesis) => hypothesis.hypothesis_id === payload.selected_hypothesis_id
+      ) || payload.hypotheses?.[0] || null;
+      const facts = [];
+      if (task.kind === "drill") {
+        facts.push(
+          ["演练目标", `${request.namespace}/${request.deployment}`],
+          ["故障注入", `缩容至 ${request.replicas} 副本`],
+          ["自动恢复", result.restored_replicas == null
+            ? "未记录"
+            : `${result.restored_replicas} 副本`],
+          ["根因置信度", formatPercent(selected?.confidence)],
+          ["评测结论", reportVerdictLabel(result.evaluation?.verdict)],
+          ["完成时间", formatTime(payload.completed_at || task.created_at)]
+        );
+      } else {
+        facts.push(
+          ["任务类型", task.title],
+          ["任务状态", statusNames[task.status] || task.status],
+          ["完成时间", formatTime(payload.completed_at || payload.generated_at || task.created_at)]
+        );
+      }
+      return `
+        <div class="report-facts">
+          ${facts.map(([label, value]) => reportFact(label, value)).join("")}
+        </div>
+        <section class="report-section">
+          <h3 class="report-section-title">报告结论</h3>
+          <div class="report-narrative markdown-body">
+            ${renderMarkdown(report.natural_language || "报告没有提供文字结论。")}
+          </div>
+        </section>
+        ${renderReportEvidence(report)}
+        <p class="report-id">报告 ID · ${escapeHtml(payload.report_id || taskReportId(task))}</p>
+      `;
+    }
+
+    async function openTaskReport(task) {
+      const reportId = taskReportId(task);
+      if (!reportId) return;
+      const requestToken = ++state.reportRequestToken;
+      const verdict = task.result?.evaluation?.verdict;
+      elements.reportKicker.textContent = task.kind === "drill" ? "故障演练" : "任务报告";
+      elements.reportTitle.textContent = `${task.title}报告`;
+      elements.reportSubtitle.textContent =
+        `${taskRecordDetail(task)} · ${formatTime(task.created_at)}`;
+      elements.reportStatus.textContent = "加载中";
+      elements.reportStatus.className = "report-status neutral";
+      elements.reportBody.setAttribute("aria-busy", "true");
+      elements.reportBody.innerHTML = "<p class='report-loading'>正在读取报告...</p>";
+      if (!elements.reportDialog.open) elements.reportDialog.showModal();
+      try {
+        const report = await api(`/api/reports/${encodeURIComponent(reportId)}`);
+        if (requestToken !== state.reportRequestToken || !elements.reportDialog.open) return;
+        elements.reportStatus.textContent = reportVerdictLabel(verdict);
+        elements.reportStatus.className =
+          `report-status ${["fail", "review_required"].includes(verdict) ? "bad" : ""}`;
+        elements.reportBody.innerHTML = renderTaskReport(task, report);
+      } catch (error) {
+        if (requestToken !== state.reportRequestToken || !elements.reportDialog.open) return;
+        elements.reportStatus.textContent = "读取失败";
+        elements.reportStatus.className = "report-status bad";
+        elements.reportBody.innerHTML =
+          `<p class="report-error">报告读取失败：${escapeHtml(error.message)}</p>`;
+      } finally {
+        if (requestToken === state.reportRequestToken) {
+          elements.reportBody.removeAttribute("aria-busy");
+        }
+      }
+    }
+
     function renderTaskRecords() {
       const tasks = visibleTasks();
       const agent = selectedAgent();
@@ -1668,8 +2097,13 @@
           "<p class='task-empty'>当前 Agent 还没有任务记录。任务执行后会显示在这里。</p>";
         return;
       }
-      elements.taskList.innerHTML = tasks.map((task) => `
-        <article class="task-record">
+      elements.taskList.innerHTML = tasks.map((task) => {
+        const reportId = taskReportId(task);
+        return `
+        <article class="task-record ${reportId ? "has-report" : ""}"
+                 ${reportId
+                   ? `data-report-task-id="${escapeHtml(task.task_id)}" role="button" tabindex="0" aria-label="${escapeHtml(`${task.title}，查看报告`)}"`
+                   : ""}>
           <div class="task-record-head">
             <span class="task-record-title">${escapeHtml(task.title)}</span>
             <span class="task-record-status ${task.status === "failed" ? "failed" : ""}">
@@ -1677,9 +2111,13 @@
             </span>
           </div>
           <div class="task-record-meta">${escapeHtml(taskRecordDetail(task))}</div>
-          <div class="task-record-meta">${escapeHtml(formatTime(task.created_at))}</div>
+          <div class="task-record-meta task-record-footer">
+            <span>${escapeHtml(formatTime(task.created_at))}</span>
+            ${reportId ? '<span class="task-record-link" aria-hidden="true">查看报告 →</span>' : ""}
+          </div>
         </article>
-      `).join("");
+      `;
+      }).join("");
     }
 
     async function loadConversations(preferredConversationId = null) {
@@ -1914,38 +2352,108 @@
       const agent = selectedAgent();
       const content = elements.chatInput.value.trim();
       if (!agent || !content || state.chatBusy || state.conversationBusy) return;
-      state.chatBusy = true;
-      renderChatComposer();
       let conversationId = state.selectedConversationId;
+      const startedAt = new Date().toISOString();
+      const pendingRequestId = `pending-${Date.now()}`;
+      const pendingResponseId = `streaming-${Date.now()}`;
+      state.chatBusy = true;
+      elements.chatInput.value = "";
+      state.messages.push({
+        message_id: pendingRequestId,
+        conversation_id: conversationId,
+        context: state.context,
+        agent_id: agent.agent_id,
+        sender: "operator",
+        content,
+        created_at: startedAt
+      });
+      state.messages.push({
+        message_id: pendingResponseId,
+        conversation_id: conversationId,
+        context: state.context,
+        agent_id: agent.agent_id,
+        sender: "agent",
+        content: "",
+        trace: [
+          {
+            kind: "analysis",
+            round: 1,
+            title: "准备模型分析",
+            summary: "消息已提交，正在建立流式响应。",
+            status: "running",
+            duration_ms: 0,
+            call_id: "client-start",
+            arguments: {}
+          }
+        ],
+        streaming: true,
+        created_at: startedAt
+      });
+      renderMessages();
+      renderChatComposer();
+      show(`请求已发送，正在启动 ${agent.name}。`);
       try {
         if (!conversationId) {
           const conversation = await createConversation();
           conversationId = conversation?.conversation_id || null;
         }
         if (!conversationId) throw new Error("无法创建新对话。");
-        elements.chatInput.value = "";
-        state.messages.push({
-          message_id: `pending-${Date.now()}`,
-          conversation_id: conversationId,
-          context: state.context,
-          agent_id: agent.agent_id,
-          sender: "operator",
-          content,
-          created_at: new Date().toISOString()
+        state.messages.forEach((message) => {
+          if ([pendingRequestId, pendingResponseId].includes(message.message_id)) {
+            message.conversation_id = conversationId;
+          }
         });
-        renderMessages();
-        renderChatComposer();
-        show(`正在等待 ${agent.name} 回复。`);
-        await api(`/api/agents/${encodeURIComponent(agent.agent_id)}/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            context: state.context,
-            namespace: elements.namespace.value.trim() || "default",
-            conversation_id: conversationId,
-            content
-          })
-        });
+        show(`${agent.name} 正在分析并调用工具。`);
+        let finalMessage = null;
+        let streamError = null;
+        await streamApi(
+          `/api/agents/${encodeURIComponent(agent.agent_id)}/chat/stream`,
+          {
+            method: "POST",
+            headers: {
+              "Accept": "text/event-stream",
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              context: state.context,
+              namespace: elements.namespace.value.trim() || "default",
+              conversation_id: conversationId,
+              content
+            })
+          },
+          (eventName, payload) => {
+            const pending = state.messages.find(
+              (message) => message.message_id === pendingResponseId
+            );
+            if (eventName === "error") {
+              streamError = payload.detail || "模型流式响应失败。";
+              return;
+            }
+            if (eventName === "message") {
+              finalMessage = payload;
+              const index = state.messages.findIndex(
+                (message) => message.message_id === pendingResponseId
+              );
+              if (index >= 0) {
+                state.messages[index] = { ...payload, streaming: false };
+              }
+              renderMessages();
+              return;
+            }
+            if (!pending) return;
+            if (eventName === "status") {
+              pending.trace[0].summary = payload.message || "模型正在分析。";
+            } else if (eventName === "trace") {
+              pending.trace = pending.trace.filter(
+                (item) => item.call_id !== "client-start"
+              );
+              upsertTraceEvent(pending, payload);
+            }
+            renderMessages();
+          }
+        );
+        if (streamError) throw new Error(streamError);
+        if (!finalMessage) throw new Error("模型流式响应未返回最终回答。");
         await loadConversations(conversationId);
         await loadMessages();
         show(`${agent.name} 已回复。`);
@@ -1953,6 +2461,12 @@
         if (conversationId) {
           await loadConversations(conversationId).catch(() => {});
           await loadMessages().catch(() => {});
+        } else {
+          state.messages = state.messages.filter(
+            (message) =>
+              ![pendingRequestId, pendingResponseId].includes(message.message_id)
+          );
+          renderMessages();
         }
         show(error.message, true);
       } finally {
@@ -2191,6 +2705,24 @@
       const button = event.target.closest("[data-agent-id]");
       if (button) selectAgent(button.dataset.agentId);
     });
+    elements.taskList.addEventListener("click", (event) => {
+      const record = event.target.closest("[data-report-task-id]");
+      if (!record) return;
+      const task = state.tasks.find(
+        (item) => item.task_id === record.dataset.reportTaskId
+      );
+      if (task) openTaskReport(task);
+    });
+    elements.taskList.addEventListener("keydown", (event) => {
+      if (!["Enter", " "].includes(event.key)) return;
+      const record = event.target.closest("[data-report-task-id]");
+      if (!record) return;
+      event.preventDefault();
+      const task = state.tasks.find(
+        (item) => item.task_id === record.dataset.reportTaskId
+      );
+      if (task) openTaskReport(task);
+    });
     elements.cluster.addEventListener("change", async () => {
       state.context = elements.cluster.value;
       state.selectedAgentId = null;
@@ -2228,8 +2760,26 @@
     });
     elements.newConversation.addEventListener("click", () => startNewConversation());
     elements.chatInput.addEventListener("input", renderChatComposer);
+    let chatInputComposing = false;
+    let chatCompositionEndedAt = Number.NEGATIVE_INFINITY;
+    elements.chatInput.addEventListener("compositionstart", () => {
+      chatInputComposing = true;
+    });
+    elements.chatInput.addEventListener("compositionend", () => {
+      chatInputComposing = false;
+      chatCompositionEndedAt = Date.now();
+    });
     elements.chatInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
+        const compositionJustEnded = Date.now() - chatCompositionEndedAt < 100;
+        if (
+          event.isComposing
+          || chatInputComposing
+          || event.keyCode === 229
+          || compositionJustEnded
+        ) {
+          return;
+        }
         event.preventDefault();
         sendChat();
       }
@@ -2262,6 +2812,13 @@
     elements.scheduleCancel.addEventListener("click", () => elements.scheduleDialog.close());
     elements.scheduleDialog.addEventListener("click", (event) => {
       if (event.target === elements.scheduleDialog) elements.scheduleDialog.close();
+    });
+    elements.reportClose.addEventListener("click", () => elements.reportDialog.close());
+    elements.reportDialog.addEventListener("close", () => {
+      state.reportRequestToken += 1;
+    });
+    elements.reportDialog.addEventListener("click", (event) => {
+      if (event.target === elements.reportDialog) elements.reportDialog.close();
     });
     state.scheduleTimer = setInterval(() => {
       watchSchedule();

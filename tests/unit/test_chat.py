@@ -68,6 +68,7 @@ def test_deepseek_chat_responder_executes_tool_call_loop(
     monkeypatch.setattr("sreseed.console.chat.resolve_llm_api_key", lambda: "test-key")
     monkeypatch.setattr("sreseed.console.chat.urlopen", fake_urlopen)
     calls: list[tuple[str, dict[str, Any]]] = []
+    streamed_events: list[Any] = []
 
     def execute_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         calls.append((name, arguments))
@@ -90,6 +91,7 @@ def test_deepseek_chat_responder_executes_tool_call_loop(
             }
         ],
         execute_tool=execute_tool,
+        trace_sink=streamed_events.append,
     )
 
     assert result.content == "checkout 当前可用副本比例为 1。"
@@ -102,6 +104,14 @@ def test_deepseek_chat_responder_executes_tool_call_loop(
     assert result.trace[1].tool_id == "prometheus_query"
     assert result.trace[1].arguments == {"metric": "availability"}
     assert result.trace[1].summary == "Prometheus returned one series."
+    assert [event.status.value for event in streamed_events] == [
+        "running",
+        "completed",
+        "running",
+        "succeeded",
+        "running",
+        "completed",
+    ]
     assert requests[0]["tool_choice"] == "auto"
     assert requests[0]["tools"][0]["function"]["name"] == "prometheus_query"
     assert requests[1]["messages"][-1]["role"] == "tool"

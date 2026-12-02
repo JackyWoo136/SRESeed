@@ -465,8 +465,16 @@ class KubernetesObservationTools:
                 Observation(
                     tool="metrics.query",
                     source=f"kubernetes://apis/metrics.k8s.io/{namespace}",
-                    summary="Metrics API is unavailable; diagnosis must lower confidence.",
-                    data={"available": False, "reason": exc.reason},
+                    summary=(
+                        "Metrics API is unavailable; use the authorized Prometheus "
+                        "cpu and memory fallback before lowering confidence."
+                    ),
+                    data={
+                        "available": False,
+                        "reason": exc.reason,
+                        "fallback": "prometheus_query",
+                        "fallback_metrics": ["cpu", "memory"],
+                    },
                 )
             ]
 

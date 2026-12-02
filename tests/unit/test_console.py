@@ -56,6 +56,8 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert "立即评测" in page.text
     assert "启动定时评测" in page.text
     assert 'id="schedule-dialog"' in page.text
+    assert 'id="report-dialog"' in page.text
+    assert 'id="report-body"' in page.text
     assert 'id="task-list"' in page.text
     assert 'id="chat-input"' in page.text
     assert 'id="chat-send"' in page.text
@@ -63,8 +65,13 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert 'id="new-conversation"' in page.text
     assert "function renderMarkdown" in page.text
     assert "function renderExecutionTrace" in page.text
-    assert 'class="execution-trace"' in page.text
+    assert "function openTaskReport" in page.text
+    assert "data-report-task-id" in page.text
+    assert "function streamApi" in page.text
+    assert 'class="execution-trace' in page.text
     assert 'class="bubble markdown-body"' in page.text
+    assert 'addEventListener("compositionstart"' in page.text
+    assert "event.isComposing" in page.text
     assert 'data-schedule-mode="hourly"' in page.text
     assert 'data-schedule-mode="cron"' in page.text
     assert 'id="schedule-timezone"' in page.text

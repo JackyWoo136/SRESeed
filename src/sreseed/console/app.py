@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from sreseed.console.models import (
@@ -27,6 +29,12 @@ from sreseed.storage import AuthorizationError, RegistryError
 from sreseed.tools import ToolInvokeRequest
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+_LOGGER = logging.getLogger(__name__)
+
+
+def _sse_event(event: str, payload: dict[str, Any]) -> str:
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n"
 
 
 @asynccontextmanager
@@ -166,6 +174,86 @@ def create_app(service: ConsoleService) -> FastAPI:
     @app.post("/api/agents/{agent_id}/chat")
     def create_chat_message(agent_id: str, request: ChatRequest) -> Any:
         return service.chat(agent_id, request).model_dump(mode="json")
+
+    @app.post("/api/agents/{agent_id}/chat/stream")
+    async def stream_chat_message(
+        agent_id: str,
+        request: ChatRequest,
+        http_request: Request,
+    ) -> StreamingResponse:
+        async def events() -> AsyncIterator[str]:
+            queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+
+            def emit_trace(event: Any) -> None:
+                future = asyncio.run_coroutine_threadsafe(
+                    queue.put(("trace", event.model_dump(mode="json"))),
+                    loop,
+                )
+                future.result(timeout=5)
+
+            async def run_chat() -> None:
+                try:
+                    message = await asyncio.to_thread(
+                        service.chat,
+                        agent_id,
+                        request,
+                        trace_sink=emit_trace,
+                    )
+                except (
+                    ConsoleError,
+                    RegistryError,
+                    AuthorizationError,
+                    PolicyViolationError,
+                ) as exc:
+                    await queue.put(("error", {"detail": str(exc)}))
+                except Exception:
+                    _LOGGER.exception("streaming chat failed for agent %s", agent_id)
+                    await queue.put(
+                        (
+                            "error",
+                            {"detail": "对话流处理失败, 请查看控制台服务日志"},
+                        )
+                    )
+                else:
+                    await queue.put(("message", message.model_dump(mode="json")))
+
+            worker = asyncio.create_task(run_chat())
+            yield _sse_event(
+                "status",
+                {
+                    "phase": "started",
+                    "message": "模型已开始分析请求。",
+                },
+            )
+            try:
+                while True:
+                    if await http_request.is_disconnected():
+                        break
+                    try:
+                        event, payload = await asyncio.wait_for(
+                            queue.get(),
+                            timeout=10,
+                        )
+                    except TimeoutError:
+                        yield ": keep-alive\n\n"
+                        continue
+                    yield _sse_event(event, payload)
+                    if event in {"message", "error"}:
+                        break
+            finally:
+                if worker.done():
+                    await worker
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.get("/api/records")
     def records(limit: int = 100) -> Any:

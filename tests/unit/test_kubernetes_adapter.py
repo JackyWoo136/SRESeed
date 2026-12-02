@@ -1,8 +1,9 @@
 from types import SimpleNamespace
 
 import pytest
+from kubernetes.client.exceptions import ApiException
 
-from sreseed.adapters import KubernetesExperimentExecutor
+from sreseed.adapters import KubernetesExperimentExecutor, KubernetesObservationTools
 from sreseed.adapters.kubernetes import KubernetesAdapterError
 from sreseed.domain import ActionSpec, EnvironmentKind, ExperimentSpec, ResourceRef
 
@@ -135,3 +136,26 @@ def test_partial_apply_failure_rolls_back_and_preserves_first_snapshot(
         ("sandbox", "payment", 1),
         ("sandbox", "payment", 3),
     ]
+
+
+def test_metrics_api_failure_advertises_read_only_prometheus_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class MissingMetricsApi:
+        def list_namespaced_custom_object(self, **kwargs: object) -> object:
+            del kwargs
+            raise ApiException(status=404, reason="Not Found")
+
+    tools = object.__new__(KubernetesObservationTools)
+    tools._custom = MissingMetricsApi()
+    monkeypatch.setattr(tools, "_authorize", lambda *args: None)
+    monkeypatch.setattr(tools, "_selector_for_service", lambda *args: "app=checkout")
+
+    observations = tools.inspect_metrics(
+        namespace="demo",
+        service_id="demo/checkout",
+    )
+
+    assert observations[0].data["available"] is False
+    assert observations[0].data["fallback"] == "prometheus_query"
+    assert observations[0].data["fallback_metrics"] == ["cpu", "memory"]

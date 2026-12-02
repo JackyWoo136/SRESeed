@@ -240,7 +240,10 @@ class AgentPackageBuilder:
                     step_id="service-metrics",
                     action=InvestigationAction.INSPECT_METRICS,
                     instruction=(
-                        "Compare current resource and service indicators with declared objectives."
+                        "Read service-scoped Pod CPU and memory from the Kubernetes Metrics "
+                        "API, then compare service indicators with declared objectives. If "
+                        "the Metrics API is unavailable or empty, query the authorized "
+                        "Prometheus cpu and memory metrics before lowering confidence."
                     ),
                     required_evidence=["metric name", "metric value", "observation timestamp"],
                 ),

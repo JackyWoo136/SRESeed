@@ -36,6 +36,7 @@ class ChatResponder(Protocol):
 
 
 ToolExecutor = Callable[[str, dict[str, Any]], dict[str, Any]]
+TraceSink = Callable[[ChatTraceEvent], None]
 
 _MAX_TOOL_ROUNDS = 10
 _MAX_TOOL_CALLS_PER_ROUND = 8
@@ -69,6 +70,15 @@ def _bounded_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _emit_trace(trace_sink: TraceSink | None, event: ChatTraceEvent) -> None:
+    if trace_sink is None:
+        return
+    try:
+        trace_sink(event)
+    except Exception:
+        return
+
+
 class ToolAwareChatResponder(Protocol):
     """Generate a response while resolving bounded model tool calls."""
 
@@ -79,6 +89,7 @@ class ToolAwareChatResponder(Protocol):
         messages: Sequence[dict[str, Any]],
         tools: Sequence[dict[str, Any]],
         execute_tool: ToolExecutor,
+        trace_sink: TraceSink | None = None,
     ) -> ToolChatResponse:
         """Return the final assistant response after tool-call rounds."""
 
@@ -102,6 +113,7 @@ class DeepSeekChatResponder:
         messages: Sequence[dict[str, Any]],
         tools: Sequence[dict[str, Any]],
         execute_tool: ToolExecutor,
+        trace_sink: TraceSink | None = None,
     ) -> ToolChatResponse:
         conversation = [
             {"role": "system", "content": system_prompt},
@@ -110,25 +122,38 @@ class DeepSeekChatResponder:
         total_tool_calls = 0
         trace: list[ChatTraceEvent] = []
         for round_index in range(1, _MAX_TOOL_ROUNDS + 2):
+            analysis_call_id = f"model-analysis-{round_index}"
+            _emit_trace(
+                trace_sink,
+                ChatTraceEvent(
+                    kind=ChatTraceKind.ANALYSIS,
+                    round=round_index,
+                    title=f"第 {round_index} 轮分析中",
+                    summary="模型正在结合当前对话与已返回证据决定下一步。",
+                    status=ChatTraceStatus.RUNNING,
+                    call_id=analysis_call_id,
+                ),
+            )
             model_started = perf_counter()
             message = self._complete(conversation, tools=tools)
             model_duration_ms = _elapsed_ms(model_started)
             tool_calls = message.get("tool_calls")
             if not tool_calls:
-                trace.append(
-                    ChatTraceEvent(
-                        kind=ChatTraceKind.ANALYSIS,
-                        round=round_index,
-                        title=f"第 {round_index} 轮分析完成",
-                        summary=(
-                            "模型已综合工具返回的证据并生成最终回答。"
-                            if total_tool_calls
-                            else "模型基于当前对话上下文直接生成回答, 未调用工具。"
-                        ),
-                        status=ChatTraceStatus.COMPLETED,
-                        duration_ms=model_duration_ms,
-                    )
+                final_analysis = ChatTraceEvent(
+                    kind=ChatTraceKind.ANALYSIS,
+                    round=round_index,
+                    title=f"第 {round_index} 轮分析完成",
+                    summary=(
+                        "模型已综合工具返回的证据并生成最终回答。"
+                        if total_tool_calls
+                        else "模型基于当前对话上下文直接生成回答, 未调用工具。"
+                    ),
+                    status=ChatTraceStatus.COMPLETED,
+                    duration_ms=model_duration_ms,
+                    call_id=analysis_call_id,
                 )
+                trace.append(final_analysis)
+                _emit_trace(trace_sink, final_analysis)
                 return ToolChatResponse(
                     content=self._message_content(message),
                     trace=tuple(trace),
@@ -172,18 +197,17 @@ class DeepSeekChatResponder:
                     raise ChatUnavailableError("模型工具参数必须是 JSON 对象")
                 parsed_calls.append((call, call_id, name, parsed_arguments))
             tool_names = ", ".join(name for _, _, name, _ in parsed_calls)
-            trace.append(
-                ChatTraceEvent(
-                    kind=ChatTraceKind.ANALYSIS,
-                    round=round_index,
-                    title=f"第 {round_index} 轮工具决策",
-                    summary=(
-                        f"模型根据当前证据选择调用 {len(parsed_calls)} 个工具: {tool_names}。"
-                    ),
-                    status=ChatTraceStatus.COMPLETED,
-                    duration_ms=model_duration_ms,
-                )
+            tool_decision = ChatTraceEvent(
+                kind=ChatTraceKind.ANALYSIS,
+                round=round_index,
+                title=f"第 {round_index} 轮工具决策",
+                summary=(f"模型根据当前证据选择调用 {len(parsed_calls)} 个工具: {tool_names}。"),
+                status=ChatTraceStatus.COMPLETED,
+                duration_ms=model_duration_ms,
+                call_id=analysis_call_id,
             )
+            trace.append(tool_decision)
+            _emit_trace(trace_sink, tool_decision)
             conversation.append(
                 {
                     "role": "assistant",
@@ -192,6 +216,19 @@ class DeepSeekChatResponder:
                 }
             )
             for _call, call_id, name, parsed_arguments in parsed_calls:
+                _emit_trace(
+                    trace_sink,
+                    ChatTraceEvent(
+                        kind=ChatTraceKind.TOOL,
+                        round=round_index,
+                        title=name,
+                        summary="正在通过统一工具网关执行受控只读调用。",
+                        status=ChatTraceStatus.RUNNING,
+                        tool_id=name,
+                        call_id=call_id[:200],
+                        arguments=_bounded_arguments(parsed_arguments),
+                    ),
+                )
                 result_summary: Any = None
                 tool_started = perf_counter()
                 try:
@@ -214,19 +251,19 @@ class DeepSeekChatResponder:
                         f"{type(exc).__name__}: {exc}",
                         fallback=f"{name} 调用失败。",
                     )
-                trace.append(
-                    ChatTraceEvent(
-                        kind=ChatTraceKind.TOOL,
-                        round=round_index,
-                        title=name,
-                        summary=trace_summary,
-                        status=trace_status,
-                        duration_ms=_elapsed_ms(tool_started),
-                        tool_id=name,
-                        call_id=call_id[:200],
-                        arguments=_bounded_arguments(parsed_arguments),
-                    )
+                tool_event = ChatTraceEvent(
+                    kind=ChatTraceKind.TOOL,
+                    round=round_index,
+                    title=name,
+                    summary=trace_summary,
+                    status=trace_status,
+                    duration_ms=_elapsed_ms(tool_started),
+                    tool_id=name,
+                    call_id=call_id[:200],
+                    arguments=_bounded_arguments(parsed_arguments),
                 )
+                trace.append(tool_event)
+                _emit_trace(trace_sink, tool_event)
                 serialized_tool_payload = json.dumps(
                     tool_payload,
                     ensure_ascii=False,

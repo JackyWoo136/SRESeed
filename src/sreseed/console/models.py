@@ -209,6 +209,7 @@ class ChatTraceKind(StrEnum):
 
 
 class ChatTraceStatus(StrEnum):
+    RUNNING = "running"
     COMPLETED = "completed"
     SUCCEEDED = "succeeded"
     FAILED = "failed"

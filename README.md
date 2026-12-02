@@ -355,7 +355,7 @@ uv run sreseed console
 
 对话回复由模型生成，不等同于任务执行结果。用户可以从中间区域右上角选择历史对话或开启新对话；每条会话拥有独立上下文，已有的单流聊天记录会自动迁移为“历史对话”。用户消息、当前会话的最近消息、对应 Agent Package 的边界信息和当前真实工具目录会发送到 `llm.base_url` 配置的模型服务。模型可以在多轮对话中调用统一工具网关：父 Agent 只能读取系统发现结果，评测 Agent 只能列出和读取已有报告，子 Agent 只能在其 Package 授权的服务与 Namespace 内查询工作负载、Service、Pod、Event、有界日志、Kubernetes Metrics 和 Prometheus 指标。子 Agent 的系统提示来自其 Agent Package、服务作用域、信任级别和专属运维 Skill，回答必须遵循 SOP，并拒绝超出服务或写权限的请求。对话和会话索引按 kube context 和 Agent 存入 SQLite；隐藏真值不会进入对话上下文。
 
-统一网关同时提供 `GET /api/tool-gateway/agents/{agent_id}/tools` 工具目录和 `POST /api/tool-gateway/agents/{agent_id}/invoke` 调用接口，HTTP API 与模型内部调用复用同一套角色、Package、Namespace 和服务白名单校验，并写入审计事件。Prometheus 工具只允许选择预定义的请求速率、错误比例、延迟、可用副本、CPU、内存和重启指标，由网关构造作用域化 PromQL；模型不能提交任意 PromQL，也不能执行 Shell、`kubectl` 或写操作。
+统一网关同时提供 `GET /api/tool-gateway/agents/{agent_id}/tools` 工具目录和 `POST /api/tool-gateway/agents/{agent_id}/invoke` 调用接口，HTTP API 与模型内部调用复用同一套角色、Package、Namespace 和服务白名单校验，并写入审计事件。Prometheus 工具只允许选择预定义的请求速率、错误比例、延迟、可用副本、CPU、内存和重启指标，由网关构造作用域化 PromQL；Kubernetes Metrics API 不可用或无数据时，子 Agent 必须用服务作用域内的 Prometheus CPU 与内存查询兜底。模型不能提交任意 PromQL，也不能执行 Shell、`kubectl` 或写操作。
 
 右侧任务中心提供一键巡检、一键故障演练、创建子 Agent、立即评测和定时评测。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。父 Agent 同时根据该服务的工作负载、依赖和 SLO 写入独立运维 Skill；子 Agent 的调查动作必须按 Skill 中的 SOP 顺序执行。
 

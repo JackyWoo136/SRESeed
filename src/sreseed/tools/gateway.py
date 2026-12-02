@@ -219,7 +219,11 @@ class AgentToolGateway:
             tools.append(
                 self._child_observation_tool(
                     "kubernetes_inspect_metrics",
-                    "读取授权服务的 Kubernetes Metrics API Pod 指标。",
+                    (
+                        "读取授权服务的 Kubernetes Metrics API Pod CPU 与内存指标。"
+                        "若 Metrics API 不可用, 必须继续调用 prometheus_query 的 "
+                        "cpu 和 memory 指标作为只读兜底。"
+                    ),
                     package,
                 )
             )
@@ -230,6 +234,8 @@ class AgentToolGateway:
                         description=(
                             "通过统一网关查询授权服务的 Prometheus 指标。"
                             "只能选择预定义指标, 不能提交任意 PromQL。"
+                            "cpu 和 memory 可作为 Kubernetes Metrics API 不可用时的"
+                            "服务范围只读兜底。"
                         ),
                         transport=ToolTransport.PROMETHEUS,
                         input_schema=self._service_schema(

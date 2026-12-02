@@ -19,6 +19,7 @@ from sreseed.console.chat import (
     ChatUnavailableError,
     DeepSeekChatResponder,
     ToolChatResponse,
+    TraceSink,
 )
 from sreseed.console.inspection import summarize_service
 from sreseed.console.models import (
@@ -393,7 +394,13 @@ class ConsoleService:
             )
         ]
 
-    def chat(self, agent_id: str, request: ChatRequest) -> ChatMessage:
+    def chat(
+        self,
+        agent_id: str,
+        request: ChatRequest,
+        *,
+        trace_sink: TraceSink | None = None,
+    ) -> ChatMessage:
         selected_context = request.context or self.context
         agent, package = self._chat_agent(agent_id, selected_context)
         if request.conversation_id is None:
@@ -483,6 +490,7 @@ class ConsoleService:
                     messages=model_messages,
                     tools=[tool.as_openai_tool() for tool in gateway_tools],
                     execute_tool=execute_tool,
+                    trace_sink=trace_sink,
                 )
             else:
                 completion = self._chat_responder.respond(
@@ -1322,6 +1330,18 @@ class ConsoleService:
                 )
             )
         tools = ", ".join(f"{grant.name}({grant.mode.value})" for grant in package.tools) or "无"
+        gateway_tool_ids = {tool.tool_id for tool in gateway_tools}
+        metrics_fallback = (
+            "资源利用率查询 SOP: 先调用 kubernetes_inspect_metrics 获取当前服务 Pod 的 CPU "
+            "与内存; 如果返回 available=false、无数据或调用失败, 且目录中存在 "
+            "prometheus_query, 必须继续分别调用 metric=cpu 和 metric=memory 后再给结论。"
+            "Prometheus 结果是当前 Agent 授权服务的聚合值, 不是整个集群的无限制指标。"
+            if {
+                "kubernetes_inspect_metrics",
+                "prometheus_query",
+            }.issubset(gateway_tool_ids)
+            else ""
+        )
         return "\n".join(
             [
                 common,
@@ -1334,6 +1354,7 @@ class ConsoleService:
                     "范围时应明确转交。"
                 ),
                 gateway_boundary,
+                metrics_fallback,
                 f"该子 Agent 的基础行为模板: {package.prompt_template}",
                 f"通用技能标签: {', '.join(package.skills) or '无'}",
                 "\n\n".join(skill_sections) or "当前包没有服务专属运维 Skill。",
