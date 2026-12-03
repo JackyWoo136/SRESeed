@@ -16,6 +16,7 @@ DEMO_NAMESPACE="${SRESEED_NAMESPACE}"
 MONITORING_NAMESPACE="${SRESEED_MONITORING_NAMESPACE}"
 RUN_DIR="${ROOT_DIR}/.sreseed/run"
 rendered_grafana=""
+DEMO_DEPLOYMENTS=(catalog inventory shipping payment checkout loadgen)
 
 mkdir -p "${RUN_DIR}"
 
@@ -155,7 +156,7 @@ deployment_ready() {
 
 workloads_ready() {
   local name
-  for name in payment checkout loadgen; do
+  for name in "${DEMO_DEPLOYMENTS[@]}"; do
     deployment_ready "${DEMO_NAMESPACE}" "${name}" || return 1
   done
   for name in kube-state-metrics prometheus grafana; do
@@ -181,8 +182,14 @@ apply_workloads() {
     --from-file="sreseed.json=${ROOT_DIR}/deploy/monitoring/grafana-dashboard.json" \
     --dry-run=client \
     --output yaml | kubectl --context "${CONTEXT}" apply -f -
+  kubectl --context "${CONTEXT}" --namespace "${MONITORING_NAMESPACE}" \
+    rollout restart deployment/prometheus deployment/grafana
   local name
-  for name in payment checkout loadgen; do
+  for name in "${DEMO_DEPLOYMENTS[@]}"; do
+    kubectl --context "${CONTEXT}" --namespace "${DEMO_NAMESPACE}" \
+      rollout restart "deployment/${name}"
+  done
+  for name in "${DEMO_DEPLOYMENTS[@]}"; do
     kubectl --context "${CONTEXT}" --namespace "${DEMO_NAMESPACE}" \
       rollout status "deployment/${name}" --timeout=180s
   done

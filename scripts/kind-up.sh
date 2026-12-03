@@ -9,6 +9,7 @@ CLUSTER_NAME="${SRESEED_CLUSTER_NAME}"
 CONTEXT="${SRESEED_CONTEXT}"
 DEMO_NAMESPACE="${SRESEED_NAMESPACE}"
 MONITORING_NAMESPACE="${SRESEED_MONITORING_NAMESPACE}"
+DEMO_DEPLOYMENTS=(catalog inventory shipping payment checkout loadgen)
 
 if command -v colima >/dev/null 2>&1; then
   export DOCKER_HOST="${DOCKER_HOST:-unix://${HOME}/.colima/default/docker.sock}"
@@ -62,15 +63,18 @@ kubectl create configmap grafana-dashboard \
   --from-file="sreseed.json=${ROOT_DIR}/deploy/monitoring/grafana-dashboard.json" \
   --dry-run=client \
   --output yaml | kubectl apply -f -
-kubectl rollout restart deployment/payment deployment/checkout deployment/loadgen \
-  -n "${DEMO_NAMESPACE}"
-kubectl rollout status deployment/payment -n "${DEMO_NAMESPACE}" --timeout=180s
-kubectl rollout status deployment/checkout -n "${DEMO_NAMESPACE}" --timeout=180s
-kubectl rollout status deployment/loadgen -n "${DEMO_NAMESPACE}" --timeout=180s
+for deployment in "${DEMO_DEPLOYMENTS[@]}"; do
+  kubectl rollout restart "deployment/${deployment}" -n "${DEMO_NAMESPACE}"
+done
+for deployment in "${DEMO_DEPLOYMENTS[@]}"; do
+  kubectl rollout status "deployment/${deployment}" \
+    -n "${DEMO_NAMESPACE}" --timeout=180s
+done
 kubectl rollout status deployment/kube-state-metrics \
   -n "${MONITORING_NAMESPACE}" --timeout=600s
+kubectl rollout restart deployment/prometheus deployment/grafana \
+  -n "${MONITORING_NAMESPACE}"
 kubectl rollout status deployment/prometheus -n "${MONITORING_NAMESPACE}" --timeout=600s
-kubectl rollout restart deployment/grafana -n "${MONITORING_NAMESPACE}"
 kubectl rollout status deployment/grafana -n "${MONITORING_NAMESPACE}" --timeout=600s
 
 echo "SRESeed sandbox is ready on context ${CONTEXT}."

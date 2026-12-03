@@ -102,21 +102,28 @@ data:
       - name: sreseed.demo
         rules:
           - record: sreseed:http_requests:rate1m
-            expr: sum by (service, path, status) (rate(http_requests_total{path=~"/checkout|/pay"}[1m]))
+            expr: sum by (service, method, path, status) (rate(http_requests_total{path!="/health"}[1m]))
           - record: sreseed:http_error_ratio:rate1m
             expr: |
               (
-                sum by (service) (rate(http_requests_total{path=~"/checkout|/pay",status=~"5.."}[1m]))
+                sum by (service) (rate(http_requests_total{path!="/health",status=~"5.."}[1m]))
                 or
-                sum by (service) (rate(http_requests_total{path=~"/checkout|/pay"}[1m])) * 0
+                sum by (service) (rate(http_requests_total{path!="/health"}[1m])) * 0
               )
               /
-              clamp_min(sum by (service) (rate(http_requests_total{path=~"/checkout|/pay"}[1m])), 0.000000001)
+              clamp_min(sum by (service) (rate(http_requests_total{path!="/health"}[1m])), 0.000000001)
           - record: sreseed:http_request_duration:avg1m
             expr: |
-              sum by (service) (rate(http_request_duration_seconds_sum{path=~"/checkout|/pay"}[1m]))
+              sum by (service) (rate(http_request_duration_seconds_sum{path!="/health"}[1m]))
               /
-              clamp_min(sum by (service) (rate(http_request_duration_seconds_count{path=~"/checkout|/pay"}[1m])), 0.000000001)
+              clamp_min(sum by (service) (rate(http_request_duration_seconds_count{path!="/health"}[1m])), 0.000000001)
+          - record: sreseed:dependency_requests:rate1m
+            expr: sum by (service, target, status) (rate(outbound_requests_total[1m]))
+          - record: sreseed:dependency_request_duration:avg1m
+            expr: |
+              sum by (service, target) (rate(outbound_request_duration_seconds_sum[1m]))
+              /
+              clamp_min(sum by (service, target) (rate(outbound_request_duration_seconds_count[1m])), 0.000000001)
           - record: sreseed:deployment_available:ratio
             expr: |
               kube_deployment_status_replicas_available{namespace="sreseed-demo"}

@@ -289,13 +289,12 @@ bash scripts/kind-up.sh
 
 脚本会按 `conf/config.yaml` 创建一个三节点集群。这份本地配置的默认 context 是 `kind-sreseed`，并部署：
 
-- `checkout`：2个副本；
-- `payment`：2个副本；
-- 两个 ClusterIP Service；
-- 两个 PodDisruptionBudget；
-- 持续请求真实调用链的 `loadgen`；
+- `catalog`、`inventory`、`shipping`、`payment` 和 `checkout`：每个2个副本；
+- `checkout → catalog / inventory / shipping / payment` 的扇出调用链；
+- 五个 ClusterIP Service 和对应的 PodDisruptionBudget；
+- 持续生成商品浏览、详情和下单请求的 `loadgen`。基准约4 RPS，请求间隔服从指数分布，并叠加周期波动与短时突发；
 - 带 `sreseed.io/sandbox=true` 标签的隔离 Namespace；
-- Prometheus、kube-state-metrics 和 Grafana。`checkout` 与 `payment` 暴露 `/metrics`，Prometheus 同时采集 API Server、cAdvisor 和 kube-state-metrics，并把请求速率、错误比例、副本、CPU 与内存写入 recording rules。
+- Prometheus、kube-state-metrics 和 Grafana。五个业务服务都暴露 `/metrics`，Prometheus 同时采集服务请求与下游依赖延迟、API Server、cAdvisor 和 kube-state-metrics，并把请求速率、错误比例、副本、CPU 与内存写入 recording rules。
 
 运行完整生命周期：
 
@@ -654,7 +653,7 @@ examples/demo/
 └── experiment.yaml
 
 deploy/
-├── demo/shop.yaml                 # checkout、payment与loadgen演示系统
+├── demo/shop.yaml                 # 五服务电商调用链与混合流量发生器
 ├── kind/cluster.yaml              # 1个control-plane和2个worker
 └── monitoring/                    # Prometheus、kube-state-metrics与Grafana
 

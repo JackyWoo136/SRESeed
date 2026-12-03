@@ -17,32 +17,73 @@ data:
     _LOCK = threading.Lock()
     _BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5)
     _requests = {}
-    _latency_sum = {}
-    _latency_count = {}
-    _latency_buckets = {}
+    _request_latency_sum = {}
+    _request_latency_count = {}
+    _request_latency_buckets = {}
+    _dependencies = {}
+    _dependency_latency_sum = {}
+    _dependency_latency_count = {}
+    _dependency_latency_buckets = {}
 
-    def observe(path, status, elapsed):
+    def _escape(value):
+        return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+    def _labels(**values):
+        rendered = ",".join(
+            f'{name}="{_escape(value)}"' for name, value in sorted(values.items())
+        )
+        return "{" + rendered + "}"
+
+    def _observe_histogram(key, elapsed, sums, counts, buckets_by_key):
+        sums[key] = sums.get(key, 0.0) + elapsed
+        counts[key] = counts.get(key, 0) + 1
+        buckets = buckets_by_key.setdefault(key, [0] * (len(_BUCKETS) + 1))
+        for index, bound in enumerate(_BUCKETS):
+            if elapsed <= bound:
+                buckets[index] += 1
+        buckets[-1] += 1
+
+    def observe_request(method, path, status, elapsed):
+        status_text = str(status)
+        key = (method, path)
+        with _LOCK:
+            request_key = (method, path, status_text)
+            _requests[request_key] = _requests.get(request_key, 0) + 1
+            _observe_histogram(
+                key,
+                elapsed,
+                _request_latency_sum,
+                _request_latency_count,
+                _request_latency_buckets,
+            )
+
+    def observe_dependency(target, status, elapsed):
         status_text = str(status)
         with _LOCK:
-            _requests[(path, status_text)] = _requests.get((path, status_text), 0) + 1
-            _latency_sum[path] = _latency_sum.get(path, 0.0) + elapsed
-            _latency_count[path] = _latency_count.get(path, 0) + 1
-            buckets = _latency_buckets.setdefault(path, [0] * (len(_BUCKETS) + 1))
-            for index, bound in enumerate(_BUCKETS):
-                if elapsed <= bound:
-                    buckets[index] += 1
-            buckets[-1] += 1
+            request_key = (target, status_text)
+            _dependencies[request_key] = _dependencies.get(request_key, 0) + 1
+            _observe_histogram(
+                target,
+                elapsed,
+                _dependency_latency_sum,
+                _dependency_latency_count,
+                _dependency_latency_buckets,
+            )
 
     def render(service):
         lines = [
+            "# HELP demo_service_info Static information about a demo service.",
+            "# TYPE demo_service_info gauge",
+            f'demo_service_info{{service="{_escape(service)}"}} 1',
             "# HELP http_requests_total HTTP requests handled by the demo service.",
             "# TYPE http_requests_total counter",
         ]
         with _LOCK:
-            for (path, status), count in sorted(_requests.items()):
+            for (method, path, status), count in sorted(_requests.items()):
                 lines.append(
                     "http_requests_total"
-                    f'{{service="{service}",path="{path}",status="{status}"}} {count}'
+                    + _labels(service=service, method=method, path=path, status=status)
+                    + f" {count}"
                 )
             lines.extend(
                 [
@@ -50,93 +91,520 @@ data:
                     "# TYPE http_request_duration_seconds histogram",
                 ]
             )
-            for path in sorted(_latency_sum):
-                buckets = _latency_buckets[path]
+            for method, path in sorted(_request_latency_sum):
+                key = (method, path)
+                buckets = _request_latency_buckets[key]
                 for index, bound in enumerate(_BUCKETS):
                     lines.append(
                         "http_request_duration_seconds_bucket"
-                        f'{{service="{service}",path="{path}",le="{bound}"}} {buckets[index]}'
+                        + _labels(service=service, method=method, path=path, le=bound)
+                        + f" {buckets[index]}"
                     )
                 lines.append(
                     "http_request_duration_seconds_bucket"
-                    f'{{service="{service}",path="{path}",le="+Inf"}} {buckets[-1]}'
+                    + _labels(service=service, method=method, path=path, le="+Inf")
+                    + f" {buckets[-1]}"
                 )
                 lines.append(
                     "http_request_duration_seconds_sum"
-                    f'{{service="{service}",path="{path}"}} {_latency_sum[path]}'
+                    + _labels(service=service, method=method, path=path)
+                    + f" {_request_latency_sum[key]}"
                 )
                 lines.append(
                     "http_request_duration_seconds_count"
-                    f'{{service="{service}",path="{path}"}} {_latency_count[path]}'
+                    + _labels(service=service, method=method, path=path)
+                    + f" {_request_latency_count[key]}"
+                )
+            lines.extend(
+                [
+                    "# HELP outbound_requests_total Requests made to downstream services.",
+                    "# TYPE outbound_requests_total counter",
+                ]
+            )
+            for (target, status), count in sorted(_dependencies.items()):
+                lines.append(
+                    "outbound_requests_total"
+                    + _labels(service=service, target=target, status=status)
+                    + f" {count}"
+                )
+            lines.extend(
+                [
+                    "# HELP outbound_request_duration_seconds Downstream request latency.",
+                    "# TYPE outbound_request_duration_seconds histogram",
+                ]
+            )
+            for target in sorted(_dependency_latency_sum):
+                buckets = _dependency_latency_buckets[target]
+                for index, bound in enumerate(_BUCKETS):
+                    lines.append(
+                        "outbound_request_duration_seconds_bucket"
+                        + _labels(service=service, target=target, le=bound)
+                        + f" {buckets[index]}"
+                    )
+                lines.append(
+                    "outbound_request_duration_seconds_bucket"
+                    + _labels(service=service, target=target, le="+Inf")
+                    + f" {buckets[-1]}"
+                )
+                lines.append(
+                    "outbound_request_duration_seconds_sum"
+                    + _labels(service=service, target=target)
+                    + f" {_dependency_latency_sum[target]}"
+                )
+                lines.append(
+                    "outbound_request_duration_seconds_count"
+                    + _labels(service=service, target=target)
+                    + f" {_dependency_latency_count[target]}"
                 )
         lines.append("")
         return "\n".join(lines).encode()
-  payment.py: |
+  service.py: |
     import json
     import time
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import urllib.error
+    import urllib.request
+    import uuid
 
     import metrics
+
+    def request_id(handler):
+        return handler.headers.get("X-Request-ID") or uuid.uuid4().hex
+
+    def read_json(handler):
+        length = int(handler.headers.get("Content-Length", "0"))
+        if length > 1_048_576:
+            raise ValueError("request body is too large")
+        if length == 0:
+            return {}
+        value = json.loads(handler.rfile.read(length))
+        if not isinstance(value, dict):
+            raise ValueError("request body must be a JSON object")
+        return value
+
+    def write_json(handler, status, payload, correlation_id):
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("X-Request-ID", correlation_id)
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def write_metrics(handler, body):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def call_json(target, method, url, payload, correlation_id, timeout=1.0):
+        body = None if payload is None else json.dumps(payload).encode()
+        request = urllib.request.Request(
+            url,
+            data=body,
+            method=method,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Request-ID": correlation_id,
+                "User-Agent": "sreseed-demo/1.0",
+            },
+        )
+        started = time.perf_counter()
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status = response.status
+                result = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            try:
+                result = json.loads(exc.read())
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                result = {"error": "invalid upstream response"}
+        except Exception:
+            metrics.observe_dependency(target, "error", time.perf_counter() - started)
+            raise
+        metrics.observe_dependency(target, status, time.perf_counter() - started)
+        return status, result
+
+    def finish(handler, service_name, started, method, route, status, payload, correlation_id):
+        write_json(handler, status, payload, correlation_id)
+        elapsed = time.perf_counter() - started
+        metrics.observe_request(method, route, status, elapsed)
+        log(
+            service_name,
+            "request",
+            request_id=correlation_id,
+            method=method,
+            route=route,
+            status=status,
+            duration_ms=round(elapsed * 1000, 2),
+        )
+
+    def log(service_name, event, **fields):
+        print(
+            json.dumps(
+                {"timestamp": time.time(), "service": service_name, "event": event, **fields},
+                separators=(",", ":"),
+            ),
+            flush=True,
+        )
+  catalog.py: |
+    import random
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import unquote, urlparse
+
+    import metrics
+    import service
+
+    SERVICE = "catalog"
+    PRODUCTS = {
+        "coffee": {"name": "Single-origin coffee", "category": "grocery", "price_cents": 1899},
+        "headphones": {"name": "Wireless headphones", "category": "electronics", "price_cents": 7999},
+        "keyboard": {"name": "Mechanical keyboard", "category": "electronics", "price_cents": 10999},
+        "mug": {"name": "Ceramic mug", "category": "home", "price_cents": 1499},
+        "notebook": {"name": "Hardcover notebook", "category": "office", "price_cents": 1299},
+        "tshirt": {"name": "Cotton T-shirt", "category": "apparel", "price_cents": 2499},
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path == "/metrics":
+                service.write_metrics(self, metrics.render(SERVICE))
+                return
+            started = time.perf_counter()
+            correlation_id = service.request_id(self)
+            time.sleep(random.uniform(0.003, 0.018))
+            if path == "/health":
+                route = "/health"
+                status, payload = 200, {"service": SERVICE, "status": "ok"}
+            elif path == "/products":
+                route = "/products"
+                products = [{"sku": sku, **product} for sku, product in PRODUCTS.items()]
+                status, payload = 200, {"products": products, "count": len(products)}
+            elif path.startswith("/products/"):
+                route = "/products/:sku"
+                sku = unquote(path.removeprefix("/products/"))
+                product = PRODUCTS.get(sku)
+                if product is None:
+                    status, payload = 404, {"error": "product_not_found", "sku": sku}
+                else:
+                    status, payload = 200, {"sku": sku, **product}
+            else:
+                route = "/unknown"
+                status, payload = 404, {"error": "not_found"}
+            service.finish(
+                self, SERVICE, started, "GET", route, status, payload, correlation_id
+            )
+
+        def log_message(self, format, *args):
+            return
+
+    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+  inventory.py: |
+    import random
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    import metrics
+    import service
+
+    SERVICE = "inventory"
+    STOCK = {
+        "coffee": 240,
+        "headphones": 36,
+        "keyboard": 52,
+        "mug": 180,
+        "notebook": 320,
+        "tshirt": 95,
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path == "/metrics":
+                service.write_metrics(self, metrics.render(SERVICE))
+                return
+            started = time.perf_counter()
+            correlation_id = service.request_id(self)
+            time.sleep(random.uniform(0.005, 0.025))
+            if path == "/health":
+                route = "/health"
+                status, payload = 200, {"service": SERVICE, "status": "ok"}
+            elif path.startswith("/inventory/"):
+                route = "/inventory/:sku"
+                sku = unquote(path.removeprefix("/inventory/"))
+                try:
+                    quantity = max(1, int(parse_qs(parsed.query).get("quantity", ["1"])[0]))
+                except ValueError:
+                    quantity = 1
+                stock = STOCK.get(sku, 0)
+                status, payload = 200, {
+                    "sku": sku,
+                    "requested": quantity,
+                    "available": stock >= quantity,
+                    "stock": stock,
+                }
+            else:
+                route = "/unknown"
+                status, payload = 404, {"error": "not_found"}
+            service.finish(
+                self, SERVICE, started, "GET", route, status, payload, correlation_id
+            )
+
+        def log_message(self, format, *args):
+            return
+
+    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+  shipping.py: |
+    import random
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlparse
+
+    import metrics
+    import service
+
+    SERVICE = "shipping"
+    REGION_COST = {"local": 499, "domestic": 899, "international": 2499}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self._handle()
+
+        def do_POST(self):
+            self._handle()
+
+        def _handle(self):
+            path = urlparse(self.path).path
+            if path == "/metrics":
+                service.write_metrics(self, metrics.render(SERVICE))
+                return
+            started = time.perf_counter()
+            correlation_id = service.request_id(self)
+            if path == "/health":
+                route = "/health"
+                status, payload = 200, {"service": SERVICE, "status": "ok"}
+            elif path == "/quote" and self.command == "POST":
+                route = "/quote"
+                try:
+                    request = service.read_json(self)
+                    quantity = max(1, int(request.get("quantity", 1)))
+                    region = str(request.get("region", "domestic"))
+                    if region not in REGION_COST:
+                        raise ValueError("unsupported region")
+                    time.sleep(random.uniform(0.012, 0.06))
+                    status, payload = 200, {
+                        "region": region,
+                        "cost_cents": REGION_COST[region] + max(0, quantity - 1) * 125,
+                        "estimated_days": {
+                            "local": 1,
+                            "domestic": 3,
+                            "international": 8,
+                        }[region],
+                    }
+                except (ValueError, TypeError) as exc:
+                    status, payload = 422, {"error": "invalid_quote", "detail": str(exc)}
+            else:
+                route = "/unknown"
+                status, payload = 404, {"error": "not_found"}
+            service.finish(
+                self,
+                SERVICE,
+                started,
+                self.command,
+                route,
+                status,
+                payload,
+                correlation_id,
+            )
+
+        def log_message(self, format, *args):
+            return
+
+    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+  payment.py: |
+    import random
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlparse
+
+    import metrics
+    import service
 
     SERVICE = "payment"
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/metrics":
-                self._write(
-                    200,
-                    "text/plain; version=0.0.4; charset=utf-8",
-                    metrics.render(SERVICE),
-                )
+            self._handle()
+
+        def do_POST(self):
+            self._handle()
+
+        def _handle(self):
+            path = urlparse(self.path).path
+            if path == "/metrics":
+                service.write_metrics(self, metrics.render(SERVICE))
                 return
             started = time.perf_counter()
-            status = 200
-            payload = {"service": SERVICE, "status": "ok"}
-            self._write(status, "application/json", json.dumps(payload).encode())
-            metrics.observe(self.path, status, time.perf_counter() - started)
-
-        def _write(self, status, content_type, body):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            correlation_id = service.request_id(self)
+            if path == "/health":
+                route = "/health"
+                status, payload = 200, {"service": SERVICE, "status": "ok"}
+            elif path in {"/pay", "/authorize"}:
+                route = "/authorize"
+                try:
+                    request = service.read_json(self) if self.command == "POST" else {}
+                    amount_cents = int(request.get("amount_cents", 1999))
+                    if amount_cents <= 0:
+                        raise ValueError("amount_cents must be positive")
+                    time.sleep(min(random.lognormvariate(-3.2, 0.65), 0.4))
+                    if random.random() < 0.015:
+                        status, payload = 402, {
+                            "service": SERVICE,
+                            "status": "declined",
+                            "reason": "issuer_declined",
+                        }
+                    else:
+                        status, payload = 200, {
+                            "service": SERVICE,
+                            "status": "authorized",
+                            "transaction_id": "txn_" + correlation_id[:16],
+                            "amount_cents": amount_cents,
+                        }
+                except (ValueError, TypeError) as exc:
+                    status, payload = 422, {"error": "invalid_payment", "detail": str(exc)}
+            else:
+                route = "/unknown"
+                status, payload = 404, {"error": "not_found"}
+            service.finish(
+                self,
+                SERVICE,
+                started,
+                self.command,
+                route,
+                status,
+                payload,
+                correlation_id,
+            )
 
         def log_message(self, format, *args):
-            print(json.dumps({"service": SERVICE, "message": format % args}), flush=True)
+            return
 
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
   checkout.py: |
-    import json
     import os
     import time
-    import urllib.request
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlparse
 
     import metrics
+    import service
 
     SERVICE = "checkout"
-    PAYMENT_URL = os.getenv("PAYMENT_URL", "http://payment:8080/pay")
+    CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8080")
+    INVENTORY_URL = os.getenv("INVENTORY_URL", "http://inventory:8080")
+    SHIPPING_URL = os.getenv("SHIPPING_URL", "http://shipping:8080")
+    PAYMENT_URL = os.getenv("PAYMENT_URL", "http://payment:8080")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/metrics":
-                self._write(
-                    200,
-                    "text/plain; version=0.0.4; charset=utf-8",
-                    metrics.render(SERVICE),
-                )
+            self._handle()
+
+        def do_POST(self):
+            self._handle()
+
+        def _handle(self):
+            path = urlparse(self.path).path
+            if path == "/metrics":
+                service.write_metrics(self, metrics.render(SERVICE))
                 return
             started = time.perf_counter()
-            if self.path == "/health":
+            correlation_id = service.request_id(self)
+            if path == "/health":
+                route = "/health"
                 status = 200
                 payload = {"service": SERVICE, "status": "ok"}
-            else:
+            elif path == "/checkout":
+                route = "/checkout"
                 try:
-                    with urllib.request.urlopen(PAYMENT_URL, timeout=1) as response:
-                        payment = json.loads(response.read())
-                    status = 200
-                    payload = {"service": SERVICE, "payment": payment, "status": "ok"}
+                    request = service.read_json(self) if self.command == "POST" else {}
+                    sku = str(request.get("sku", "coffee"))
+                    quantity = max(1, min(int(request.get("quantity", 1)), 5))
+                    region = str(request.get("region", "domestic"))
+
+                    catalog_status, product = service.call_json(
+                        "catalog",
+                        "GET",
+                        f"{CATALOG_URL}/products/{sku}",
+                        None,
+                        correlation_id,
+                    )
+                    if catalog_status != 200:
+                        status, payload = 409, {"status": "rejected", "reason": "unknown_product"}
+                    else:
+                        inventory_status, inventory = service.call_json(
+                            "inventory",
+                            "GET",
+                            f"{INVENTORY_URL}/inventory/{sku}?quantity={quantity}",
+                            None,
+                            correlation_id,
+                        )
+                        if inventory_status != 200 or not inventory.get("available"):
+                            status, payload = 409, {
+                                "status": "rejected",
+                                "reason": "out_of_stock",
+                            }
+                        else:
+                            shipping_status, shipping = service.call_json(
+                                "shipping",
+                                "POST",
+                                f"{SHIPPING_URL}/quote",
+                                {"quantity": quantity, "region": region},
+                                correlation_id,
+                            )
+                            if shipping_status != 200:
+                                status, payload = 503, {
+                                    "status": "degraded",
+                                    "reason": "shipping_unavailable",
+                                }
+                            else:
+                                subtotal = int(product["price_cents"]) * quantity
+                                total = subtotal + int(shipping["cost_cents"])
+                                payment_status, payment = service.call_json(
+                                    "payment",
+                                    "POST",
+                                    f"{PAYMENT_URL}/authorize",
+                                    {"amount_cents": total},
+                                    correlation_id,
+                                )
+                                if payment_status == 402:
+                                    status, payload = 409, {
+                                        "status": "rejected",
+                                        "reason": "payment_declined",
+                                    }
+                                elif payment_status != 200:
+                                    status, payload = 503, {
+                                        "status": "degraded",
+                                        "reason": "payment_unavailable",
+                                    }
+                                else:
+                                    status = 201 if self.command == "POST" else 200
+                                    payload = {
+                                        "service": SERVICE,
+                                        "status": "completed",
+                                        "order_id": "ord_" + correlation_id[:16],
+                                        "sku": sku,
+                                        "quantity": quantity,
+                                        "subtotal_cents": subtotal,
+                                        "shipping": shipping,
+                                        "total_cents": total,
+                                        "payment": payment,
+                                    }
                 except Exception as exc:
                     status = 503
                     payload = {
@@ -144,34 +612,398 @@ data:
                         "status": "degraded",
                         "error": type(exc).__name__,
                     }
-            self._write(status, "application/json", json.dumps(payload).encode())
-            metrics.observe(self.path, status, time.perf_counter() - started)
-
-        def _write(self, status, content_type, body):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            else:
+                route = "/unknown"
+                status, payload = 404, {"error": "not_found"}
+            service.finish(
+                self,
+                SERVICE,
+                started,
+                self.command,
+                route,
+                status,
+                payload,
+                correlation_id,
+            )
 
         def log_message(self, format, *args):
-            print(json.dumps({"service": SERVICE, "message": format % args}), flush=True)
+            return
 
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
   loadgen.py: |
+    import concurrent.futures
     import json
+    import math
+    import os
+    import random
+    import threading
     import time
     import urllib.error
     import urllib.request
+    import uuid
 
-    while True:
+    CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8080")
+    CHECKOUT_URL = os.getenv("CHECKOUT_URL", "http://checkout:8080")
+    BASE_RPS = float(os.getenv("BASE_RPS", "4"))
+    MAX_IN_FLIGHT = int(os.getenv("MAX_IN_FLIGHT", "16"))
+    PRODUCTS = ("coffee", "headphones", "keyboard", "mug", "notebook", "tshirt")
+    REGIONS = ("local", "domestic", "domestic", "domestic", "international")
+    capacity = threading.BoundedSemaphore(MAX_IN_FLIGHT)
+    counters = {"sent": 0, "errors": 0, "dropped": 0}
+    counters_lock = threading.Lock()
+
+    def choose_request():
+        choice = random.random()
+        sku = random.choice(PRODUCTS)
+        if choice < 0.55:
+            return "browse", "GET", f"{CATALOG_URL}/products", None
+        if choice < 0.80:
+            return "product", "GET", f"{CATALOG_URL}/products/{sku}", None
+        return (
+            "checkout",
+            "POST",
+            f"{CHECKOUT_URL}/checkout",
+            {
+                "sku": sku,
+                "quantity": random.choices((1, 2, 3), weights=(75, 20, 5))[0],
+                "region": random.choice(REGIONS),
+            },
+        )
+
+    def send_request():
+        scenario, method, url, payload = choose_request()
+        request_id = uuid.uuid4().hex
+        body = None if payload is None else json.dumps(payload).encode()
+        request = urllib.request.Request(
+            url,
+            data=body,
+            method=method,
+            headers={
+                "Content-Type": "application/json",
+                "X-Request-ID": request_id,
+                "User-Agent": "sreseed-loadgen/1.0",
+            },
+        )
+        started = time.perf_counter()
         try:
-            with urllib.request.urlopen("http://checkout:8080/checkout", timeout=2) as response:
-                result = {"status": response.status, "body": response.read().decode()}
+            with urllib.request.urlopen(request, timeout=2) as response:
+                response.read()
+                status = response.status
+        except urllib.error.HTTPError as exc:
+            exc.read()
+            status = exc.code
+        except Exception:
+            status = "error"
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+        with counters_lock:
+            counters["sent"] += 1
+            if status == "error" or (isinstance(status, int) and status >= 500):
+                counters["errors"] += 1
+        if scenario == "checkout" or status == "error" or random.random() < 0.05:
+            print(
+                json.dumps(
+                    {
+                        "event": "request",
+                        "scenario": scenario,
+                        "status": status,
+                        "duration_ms": elapsed_ms,
+                        "request_id": request_id,
+                    },
+                    separators=(",", ":"),
+                ),
+                flush=True,
+            )
+
+    def completed(future):
+        capacity.release()
+        try:
+            future.result()
         except Exception as exc:
-            result = {"status": "error", "error": type(exc).__name__}
-        print(json.dumps(result), flush=True)
-        time.sleep(1)
+            print(
+                json.dumps({"event": "worker_error", "error": type(exc).__name__}),
+                flush=True,
+            )
+
+    def current_rps(elapsed):
+        traffic_wave = 1 + 0.35 * math.sin(elapsed / 45)
+        burst = 2.2 if elapsed % 90 < 8 else 1
+        return max(0.5, BASE_RPS * traffic_wave * burst)
+
+    started = time.monotonic()
+    next_request = started
+    next_summary = started + 10
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT) as executor:
+        while True:
+            now = time.monotonic()
+            if now >= next_summary:
+                with counters_lock:
+                    snapshot = dict(counters)
+                snapshot.update(
+                    {
+                        "event": "load_summary",
+                        "target_rps": round(current_rps(now - started), 2),
+                        "in_flight_limit": MAX_IN_FLIGHT,
+                    }
+                )
+                print(json.dumps(snapshot, separators=(",", ":")), flush=True)
+                next_summary = now + 10
+            if now < next_request:
+                time.sleep(min(next_request - now, 0.1))
+                continue
+            if capacity.acquire(blocking=False):
+                future = executor.submit(send_request)
+                future.add_done_callback(completed)
+            else:
+                with counters_lock:
+                    counters["dropped"] += 1
+            rate = current_rps(now - started)
+            next_request = now + random.expovariate(rate)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: sreseed-demo
+  labels:
+    app.kubernetes.io/name: catalog
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: catalog
+  template:
+    metadata:
+      labels:
+        app: catalog
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: catalog
+          image: python:3.12-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/catalog.py"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+      volumes:
+        - name: app
+          configMap:
+            name: demo-app
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog
+  namespace: sreseed-demo
+  annotations:
+    sreseed.io/owner: merchandising-team
+    sreseed.io/slo-availability: "99.9"
+    sreseed.io/slo-latency-ms: "150"
+spec:
+  selector:
+    app: catalog
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: catalog
+  namespace: sreseed-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: catalog
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  namespace: sreseed-demo
+  labels:
+    app.kubernetes.io/name: inventory
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: inventory
+  template:
+    metadata:
+      labels:
+        app: inventory
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: inventory
+          image: python:3.12-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/inventory.py"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+      volumes:
+        - name: app
+          configMap:
+            name: demo-app
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: sreseed-demo
+  annotations:
+    sreseed.io/owner: fulfillment-team
+    sreseed.io/slo-availability: "99.95"
+    sreseed.io/slo-latency-ms: "200"
+spec:
+  selector:
+    app: inventory
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: inventory
+  namespace: sreseed-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: inventory
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shipping
+  namespace: sreseed-demo
+  labels:
+    app.kubernetes.io/name: shipping
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: shipping
+  template:
+    metadata:
+      labels:
+        app: shipping
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: shipping
+          image: python:3.12-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/shipping.py"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 24Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+      volumes:
+        - name: app
+          configMap:
+            name: demo-app
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shipping
+  namespace: sreseed-demo
+  annotations:
+    sreseed.io/owner: fulfillment-team
+    sreseed.io/slo-availability: "99.9"
+    sreseed.io/slo-latency-ms: "250"
+spec:
+  selector:
+    app: shipping
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shipping
+  namespace: sreseed-demo
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: shipping
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -282,8 +1114,14 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["python", "/app/checkout.py"]
           env:
+            - name: CATALOG_URL
+              value: http://catalog:8080
+            - name: INVENTORY_URL
+              value: http://inventory:8080
+            - name: SHIPPING_URL
+              value: http://shipping:8080
             - name: PAYMENT_URL
-              value: http://payment:8080/pay
+              value: http://payment:8080
           ports:
             - name: http
               containerPort: 8080
@@ -319,9 +1157,9 @@ metadata:
   namespace: sreseed-demo
   annotations:
     sreseed.io/owner: checkout-team
-    sreseed.io/depends-on: payment
+    sreseed.io/depends-on: catalog,inventory,shipping,payment
     sreseed.io/slo-availability: "99.9"
-    sreseed.io/slo-latency-ms: "500"
+    sreseed.io/slo-latency-ms: "750"
 spec:
   selector:
     app: checkout
@@ -349,7 +1187,7 @@ metadata:
   labels:
     app.kubernetes.io/name: loadgen
   annotations:
-    sreseed.io/depends-on: checkout
+    sreseed.io/depends-on: catalog,checkout
 spec:
   replicas: 1
   selector:
@@ -365,13 +1203,22 @@ spec:
           image: python:3.12-alpine
           imagePullPolicy: IfNotPresent
           command: ["python", "/app/loadgen.py"]
+          env:
+            - name: CATALOG_URL
+              value: http://catalog:8080
+            - name: CHECKOUT_URL
+              value: http://checkout:8080
+            - name: BASE_RPS
+              value: "4"
+            - name: MAX_IN_FLIGHT
+              value: "16"
           resources:
             requests:
-              cpu: 10m
-              memory: 16Mi
+              cpu: 20m
+              memory: 24Mi
             limits:
-              cpu: 100m
-              memory: 64Mi
+              cpu: 200m
+              memory: 96Mi
           volumeMounts:
             - name: app
               mountPath: /app
