@@ -48,8 +48,8 @@
     .sidebar {
       min-width: 0;
       min-height: 0;
-      display: grid;
-      grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      display: flex;
+      flex-direction: column;
       background: var(--sidebar);
       border-right: 1px solid var(--line);
     }
@@ -147,7 +147,12 @@
       background: #f0f2f1;
       font-weight: 600;
     }
-    .agent-list { min-height: 0; overflow-y: auto; padding: 0 8px 14px; }
+    .agent-list {
+      min-height: 110px;
+      flex: 1 1 230px;
+      overflow-y: auto;
+      padding: 0 8px 14px;
+    }
     .agent-item {
       width: 100%;
       display: grid;
@@ -216,6 +221,166 @@
       min-width: 0;
       min-height: 0;
       display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      overflow: hidden;
+      background: var(--chat);
+      transition: grid-template-columns .2s ease;
+    }
+    .conversation.history-collapsed {
+      grid-template-columns: 44px minmax(0, 1fr);
+    }
+    .conversation-rail {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto auto minmax(0, 1fr);
+      overflow: hidden;
+      background: #fafbfa;
+      border-right: 1px solid var(--line);
+    }
+    .sidebar-new-conversation {
+      width: calc(100% - 24px);
+      min-height: 42px;
+      margin: 16px 12px 8px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: #26312b;
+      background: #f1f4f2;
+      border: 1px solid #dde3df;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: border-color .15s, background .15s, transform .15s;
+    }
+    .sidebar-new-conversation:hover:not(:disabled) {
+      background: #eaf8f0;
+      border-color: #a8dcbc;
+    }
+    .sidebar-new-conversation:active:not(:disabled) { transform: translateY(1px); }
+    .sidebar-new-conversation:disabled { opacity: .45; cursor: not-allowed; }
+    .new-conversation-icon {
+      width: 19px;
+      height: 19px;
+      display: grid;
+      place-items: center;
+      border: 1.5px solid currentColor;
+      border-radius: 50%;
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1;
+    }
+    .history-toggle {
+      width: 100%;
+      min-height: 44px;
+      padding: 9px 12px 7px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: #636b74;
+      background: #fff;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: .02em;
+      text-align: left;
+    }
+    .history-toggle:hover:not(:disabled) { color: #343b42; background: #fafbfa; }
+    .history-toggle:disabled { cursor: default; }
+    .history-toggle-copy {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .history-count {
+      min-width: 21px;
+      padding: 2px 6px;
+      color: #747c84;
+      background: #f0f2f1;
+      border-radius: 999px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .history-chevron {
+      color: #92989f;
+      font-size: 18px;
+      line-height: 1;
+      transition: transform .18s;
+    }
+    .conversation-rail.collapsed {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .conversation-rail.collapsed .sidebar-new-conversation,
+    .conversation-rail.collapsed .history-toggle-copy {
+      display: none;
+    }
+    .conversation-rail.collapsed .history-toggle {
+      width: 100%;
+      min-height: 44px;
+      padding: 0;
+      justify-content: center;
+    }
+    .conversation-rail.collapsed .history-chevron { transform: rotate(180deg); }
+    .conversation-history {
+      min-height: 0;
+      overflow-y: auto;
+      padding: 2px 9px 14px;
+    }
+    .history-empty {
+      margin: 10px 11px;
+      color: #9aa0a6;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .history-group + .history-group { margin-top: 12px; }
+    .history-group-label {
+      margin: 0;
+      padding: 7px 11px 5px;
+      color: #969ca3;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .history-item {
+      width: 100%;
+      padding: 9px 11px;
+      display: grid;
+      gap: 3px;
+      color: #343a40;
+      background: transparent;
+      border-radius: 9px;
+      cursor: pointer;
+      text-align: left;
+      transition: background .15s;
+    }
+    .history-item:hover:not(:disabled) { background: #f5f7f6; }
+    .history-item.selected { color: #176b3f; background: #e9f8ef; }
+    .history-item:disabled { cursor: default; }
+    .history-title {
+      overflow: hidden;
+      font-size: 13px;
+      font-weight: 520;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .history-meta {
+      overflow: hidden;
+      color: #999fa6;
+      font-size: 10px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-workspace {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
       grid-template-rows: 72px minmax(0, 1fr) auto;
       overflow: hidden;
       background: var(--chat);
@@ -248,28 +413,6 @@
       align-items: center;
       justify-content: flex-end;
       gap: 8px;
-    }
-    .conversation-select {
-      width: min(220px, 22vw);
-      height: 34px;
-      padding: 0 30px 0 10px;
-      color: #4b535c;
-      background: #fff;
-      border: 1px solid #dfe3e1;
-      border-radius: 9px;
-      outline: none;
-      font-size: 12px;
-      text-overflow: ellipsis;
-    }
-    .conversation-select:focus {
-      border-color: var(--green);
-      box-shadow: 0 0 0 3px rgba(7, 193, 96, .1);
-    }
-    .new-conversation {
-      min-height: 34px;
-      padding: 6px 10px;
-      white-space: nowrap;
-      font-size: 12px;
     }
     .cluster-badge {
       max-width: 280px;
@@ -1069,10 +1212,27 @@
     .busy .task-controls .quick-action { pointer-events: none; }
     @media (max-width: 1200px) {
       .app-shell { grid-template-columns: 230px minmax(0, 1fr) 280px; }
+      .conversation:not(.history-collapsed) {
+        grid-template-columns: 190px minmax(0, 1fr);
+      }
       .brand { padding-inline: 16px; }
       .cluster-panel { margin-inline: 10px; }
       .cluster-badge { display: none; }
       .messages { padding-inline: 16px; }
+    }
+    @media (max-height: 700px) {
+      .brand { padding: 12px 16px 10px; }
+      .brand-mark { width: 36px; height: 36px; border-radius: 11px; }
+      .brand h1 { font-size: 17px; }
+      .brand p { display: none; }
+      .cluster-panel { margin-bottom: 10px; padding: 10px; gap: 7px; }
+      .cluster-panel select, .cluster-panel input { height: 34px; }
+      .sidebar-new-conversation {
+        min-height: 40px;
+        margin-bottom: 10px;
+      }
+      .agent-list { min-height: 80px; }
+      .sidebar-footer { display: none; }
     }
     @media (max-width: 900px) {
       body { overflow: auto; }
@@ -1094,7 +1254,6 @@
       .messages { padding-inline: 12px; }
       .chat-header { padding-inline: 14px; }
       .cluster-badge { display: none; }
-      .conversation-select { width: 190px; }
       .quick-action { font-size: 12px; padding-inline: 6px; }
       .action-symbol { display: none; }
       .schedule-fields { grid-template-columns: 1fr; }
@@ -1139,33 +1298,47 @@
     </aside>
 
     <main class="conversation" id="conversation">
-      <header class="chat-header">
-        <div class="chat-person">
-          <div class="avatar legislative" id="header-avatar">父</div>
-          <div>
-            <h2 class="chat-title" id="chat-title">选择一个 Agent</h2>
-            <p class="chat-subtitle" id="chat-subtitle">与 Agent 对话，回复受各自 Skill 和权限边界约束</p>
+      <aside class="conversation-rail" id="history-panel" aria-label="会话历史">
+        <button class="sidebar-new-conversation" id="new-conversation"
+                type="button" disabled>
+          <span class="new-conversation-icon" aria-hidden="true">＋</span>
+          <span class="new-conversation-label">开启新对话</span>
+        </button>
+        <button class="history-toggle" id="history-toggle" type="button"
+                aria-controls="conversation-history" aria-expanded="true"
+                aria-label="折叠会话栏" title="折叠会话栏">
+          <span class="history-toggle-copy">
+            <span>历史对话</span>
+            <span class="history-count" id="history-count">0</span>
+          </span>
+          <span class="history-chevron" aria-hidden="true">‹</span>
+        </button>
+        <div class="conversation-history" id="conversation-history"></div>
+      </aside>
+
+      <section class="chat-workspace">
+        <header class="chat-header">
+          <div class="chat-person">
+            <div class="avatar legislative" id="header-avatar">父</div>
+            <div>
+              <h2 class="chat-title" id="chat-title">选择一个 Agent</h2>
+              <p class="chat-subtitle" id="chat-subtitle">与 Agent 对话，回复受各自 Skill 和权限边界约束</p>
+            </div>
           </div>
-        </div>
-        <div class="chat-header-actions">
-          <select class="conversation-select" id="conversation-select"
-                  aria-label="历史对话" disabled>
-            <option value="">暂无历史对话</option>
-          </select>
-          <button class="quick-action new-conversation" id="new-conversation"
-                  type="button" disabled>＋ 新对话</button>
-          <div class="cluster-badge" id="cluster-badge">未选择集群</div>
-        </div>
-      </header>
+          <div class="chat-header-actions">
+            <div class="cluster-badge" id="cluster-badge">未选择集群</div>
+          </div>
+        </header>
 
-      <section class="messages" id="messages" aria-live="polite"></section>
+        <section class="messages" id="messages" aria-live="polite"></section>
 
-      <footer class="chat-composer">
-        <textarea class="chat-input" id="chat-input" rows="1" maxlength="4000"
-                  placeholder="选择 Agent 后开始对话。Shift + Enter 换行。"
-                  aria-label="对话消息"></textarea>
-        <button class="quick-action primary chat-send" id="chat-send" type="button">发送</button>
-      </footer>
+        <footer class="chat-composer">
+          <textarea class="chat-input" id="chat-input" rows="1" maxlength="4000"
+                    placeholder="选择 Agent 后开始对话。Shift + Enter 换行。"
+                    aria-label="对话消息"></textarea>
+          <button class="quick-action primary chat-send" id="chat-send" type="button">发送</button>
+        </footer>
+      </section>
     </main>
 
     <aside class="task-rail">
@@ -1302,8 +1475,11 @@
       notice: document.querySelector("#notice"),
       target: document.querySelector("#target-select"),
       conversation: document.querySelector("#conversation"),
-      conversationSelect: document.querySelector("#conversation-select"),
       newConversation: document.querySelector("#new-conversation"),
+      historyPanel: document.querySelector("#history-panel"),
+      historyToggle: document.querySelector("#history-toggle"),
+      historyCount: document.querySelector("#history-count"),
+      conversationHistory: document.querySelector("#conversation-history"),
       chatInput: document.querySelector("#chat-input"),
       chatSend: document.querySelector("#chat-send"),
       taskCount: document.querySelector("#task-count"),
@@ -1348,6 +1524,7 @@
       busy: false,
       chatBusy: false,
       conversationBusy: false,
+      historyExpanded: true,
       reportRequestToken: 0,
       scheduleRequestToken: 0,
       schedule: null,
@@ -1639,6 +1816,22 @@
       }).format(date);
     }
 
+    function conversationGroupLabel(value) {
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "更早";
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const target = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      const daysAgo = Math.max(
+        0,
+        Math.floor((today.getTime() - target.getTime()) / 86_400_000)
+      );
+      if (daysAgo === 0) return "今天";
+      if (daysAgo <= 7) return "7 天内";
+      if (daysAgo <= 30) return "30 天内";
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    }
+
     function show(message, bad = false) {
       elements.notice.className = bad ? "bad" : "ok";
       elements.notice.textContent = message;
@@ -1692,36 +1885,68 @@
         : "未选择集群";
     }
 
-    function renderConversationControls() {
+    function renderConversationHistory() {
       const agent = selectedAgent();
-      if (!agent) {
-        elements.conversationSelect.innerHTML =
-          "<option value=''>请先选择 Agent</option>";
-      } else {
-        const historyOptions = state.conversations.map((conversation) => {
-          const count = Number(conversation.message_count) || 0;
-          const label =
-            `${conversation.title} · ${count} 条 · ${formatTime(conversation.updated_at)}`;
-          return `<option value="${escapeHtml(conversation.conversation_id)}">` +
-            `${escapeHtml(label)}</option>`;
-        }).join("");
-        const draftOption = state.selectedConversationId
-          ? ""
-          : "<option value=''>新对话（尚未发送）</option>";
-        elements.conversationSelect.innerHTML =
-          draftOption + historyOptions ||
-          "<option value=''>暂无历史对话</option>";
-      }
-      elements.conversationSelect.value = state.selectedConversationId || "";
-      elements.conversationSelect.disabled =
-        !agent || !state.conversations.length || state.chatBusy || state.conversationBusy;
       elements.newConversation.disabled =
         !agent || state.chatBusy || state.conversationBusy;
+      elements.historyCount.textContent = state.conversations.length;
+      elements.historyToggle.setAttribute("aria-expanded", String(state.historyExpanded));
+      elements.historyToggle.setAttribute(
+        "aria-label",
+        state.historyExpanded ? "折叠会话栏" : "展开会话栏"
+      );
+      elements.historyToggle.title =
+        state.historyExpanded ? "折叠会话栏" : "展开会话栏";
+      elements.conversation.classList.toggle(
+        "history-collapsed",
+        !state.historyExpanded
+      );
+      elements.historyPanel.classList.toggle("collapsed", !state.historyExpanded);
+      elements.conversationHistory.hidden = !state.historyExpanded;
+      if (!agent) {
+        elements.conversationHistory.innerHTML =
+          '<p class="history-empty">选择 Agent 后查看历史对话。</p>';
+        return;
+      }
+      if (!state.conversations.length) {
+        elements.conversationHistory.innerHTML =
+          '<p class="history-empty">暂无历史对话。发送第一条消息后会显示在这里。</p>';
+        return;
+      }
+      const groups = [];
+      state.conversations.forEach((conversation) => {
+        const label = conversationGroupLabel(conversation.updated_at);
+        let group = groups.find((item) => item.label === label);
+        if (!group) {
+          group = { label, conversations: [] };
+          groups.push(group);
+        }
+        group.conversations.push(conversation);
+      });
+      const disabled = state.chatBusy || state.conversationBusy ? " disabled" : "";
+      elements.conversationHistory.innerHTML = groups.map((group) => `
+        <section class="history-group">
+          <p class="history-group-label">${escapeHtml(group.label)}</p>
+          ${group.conversations.map((conversation) => {
+            const selected = conversation.conversation_id === state.selectedConversationId;
+            const count = Number(conversation.message_count) || 0;
+            return `
+              <button class="history-item ${selected ? "selected" : ""}"
+                      type="button"
+                      data-conversation-id="${escapeHtml(conversation.conversation_id)}"
+                      ${selected ? 'aria-current="page"' : ""}${disabled}>
+                <span class="history-title">${escapeHtml(conversation.title)}</span>
+                <span class="history-meta">${count} 条消息 · ${escapeHtml(formatTime(conversation.updated_at))}</span>
+              </button>
+            `;
+          }).join("")}
+        </section>
+      `).join("");
     }
 
     function emptyMessage(agent) {
       const summary = agent
-        ? `${agent.summary} 输入消息会创建新对话，也可以使用右上角的新对话按钮。`
+        ? `${agent.summary} 输入消息会创建新对话，旧对话可从左侧历史列表恢复。`
         : "选择左侧 Agent 后开始对话。";
       return `
         <div class="empty-chat">
@@ -1866,7 +2091,7 @@
         ? `向 ${agent.name} 提问。Shift + Enter 换行。`
         : "选择 Agent 后开始对话。";
       elements.chatSend.textContent = state.chatBusy ? "回复中…" : "发送";
-      renderConversationControls();
+      renderConversationHistory();
     }
 
     function drillTargets() {
@@ -2159,7 +2384,7 @@
       if (!state.selectedAgentId) {
         state.conversations = [];
         state.selectedConversationId = null;
-        renderConversationControls();
+        renderConversationHistory();
         return;
       }
       state.conversations = await api(
@@ -2171,8 +2396,8 @@
         (conversation) => conversation.conversation_id === desired
       )
         ? desired
-        : state.conversations[0]?.conversation_id || null;
-      renderConversationControls();
+        : null;
+      renderConversationHistory();
     }
 
     async function loadMessages() {
@@ -2239,14 +2464,16 @@
     }
 
     async function selectAgent(agentId) {
+      if (state.chatBusy || state.conversationBusy) {
+        show("请等待当前对话完成后再切换 Agent。", true);
+        return;
+      }
       const changed = state.selectedAgentId !== agentId;
       state.selectedAgentId = agentId;
-      if (changed) {
-        state.conversations = [];
-        state.selectedConversationId = null;
-        state.messages = [];
-        state.schedule = null;
-      }
+      state.conversations = [];
+      state.selectedConversationId = null;
+      state.messages = [];
+      if (changed) state.schedule = null;
       renderAgents();
       renderHeader();
       renderTarget();
@@ -2262,7 +2489,7 @@
         state.conversations = [];
         state.selectedConversationId = null;
         state.messages = [];
-        renderConversationControls();
+        renderConversationHistory();
         renderMessages();
         show(error.message, true);
       }
@@ -2829,8 +3056,15 @@
       }
     });
     elements.target.addEventListener("change", renderActions);
-    elements.conversationSelect.addEventListener("change", async () => {
-      state.selectedConversationId = elements.conversationSelect.value || null;
+    elements.historyToggle.addEventListener("click", () => {
+      state.historyExpanded = !state.historyExpanded;
+      renderConversationHistory();
+    });
+    elements.conversationHistory.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-conversation-id]");
+      if (!button || state.chatBusy || state.conversationBusy) return;
+      state.selectedConversationId = button.dataset.conversationId;
+      renderConversationHistory();
       try {
         await loadMessages();
         elements.chatInput.focus();

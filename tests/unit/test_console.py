@@ -63,8 +63,17 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert 'id="task-list"' in page.text
     assert 'id="chat-input"' in page.text
     assert 'id="chat-send"' in page.text
-    assert 'id="conversation-select"' in page.text
     assert 'id="new-conversation"' in page.text
+    assert 'id="history-toggle"' in page.text
+    assert 'id="conversation-history"' in page.text
+    assert 'class="conversation-rail"' in page.text
+    assert 'class="chat-workspace"' in page.text
+    assert (
+        page.text.index('class="conversation-rail"')
+        < page.text.index('class="chat-workspace"')
+    )
+    assert "function conversationGroupLabel" in page.text
+    assert "state.conversations[0]?.conversation_id" not in page.text
     assert "function renderMarkdown" in page.text
     assert "function renderExecutionTrace" in page.text
     assert "function openTaskReport" in page.text
