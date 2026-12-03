@@ -26,6 +26,7 @@ class TaskKind(StrEnum):
     INSPECTION = "inspection"
     DRILL = "drill"
     CHILD_AGENT = "child_agent"
+    SERVICE_DISCOVERY = "service_discovery"
     EVALUATION = "evaluation"
 
 
@@ -40,6 +41,12 @@ class EvaluationScheduleMode(StrEnum):
     WEEKLY = "weekly"
     MONTHLY = "monthly"
     CRON = "cron"
+
+
+class ScheduledTaskKind(StrEnum):
+    SERVICE_DISCOVERY = "service_discovery"
+    INSPECTION = "inspection"
+    EVALUATION = "evaluation"
 
 
 class TaskRequest(StrictModel):
@@ -86,6 +93,8 @@ class AgentView(StrictModel):
 
 class EvaluationSchedule(StrictModel):
     context: str = Field(min_length=1)
+    agent_id: str = Field(default="judicial", min_length=1)
+    task_kind: ScheduledTaskKind = ScheduledTaskKind.EVALUATION
     namespace: str = Field(min_length=1)
     schedule_mode: EvaluationScheduleMode = EvaluationScheduleMode.DAILY
     timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=100)
@@ -118,6 +127,7 @@ class EvaluationSchedule(StrictModel):
 
 class EvaluationScheduleRequest(StrictModel):
     context: str | None = None
+    agent_id: str = Field(default="judicial", min_length=1)
     namespace: str | None = None
     schedule_mode: EvaluationScheduleMode = EvaluationScheduleMode.DAILY
     timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=100)

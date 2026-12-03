@@ -172,9 +172,19 @@ class SQLiteRegistry:
                     next_run_at TEXT,
                     payload TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS agent_schedules (
+                    context TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    enabled INTEGER NOT NULL,
+                    next_run_at TEXT,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY (context, agent_id)
+                );
                 """
             )
             self._migrate_chat_conversations(connection)
+            self._migrate_evaluation_schedules(connection)
 
     @staticmethod
     def _migrate_chat_conversations(connection: sqlite3.Connection) -> None:
@@ -248,6 +258,33 @@ class SQLiteRegistry:
             ON chat_messages (conversation_id, created_at, message_id)
             """
         )
+
+    @staticmethod
+    def _migrate_evaluation_schedules(connection: sqlite3.Connection) -> None:
+        rows = connection.execute(
+            """
+            SELECT context, enabled, next_run_at, payload
+            FROM evaluation_schedules
+            """
+        ).fetchall()
+        for row in rows:
+            payload = json.loads(row["payload"])
+            payload.setdefault("agent_id", "judicial")
+            payload.setdefault("task_kind", "evaluation")
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO agent_schedules
+                    (context, agent_id, enabled, next_run_at, payload)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    str(row["context"]),
+                    "judicial",
+                    int(row["enabled"]),
+                    row["next_run_at"],
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                ),
+            )
 
     def save_profile(self, actor: ActorContext, profile: SystemProfile) -> None:
         self._require(actor, {AuthorityPlane.LEGISLATIVE})
@@ -932,46 +969,68 @@ class SQLiteRegistry:
             messages.append(payload)
         return messages
 
-    def save_evaluation_schedule(self, payload: dict[str, Any]) -> None:
+    def save_agent_schedule(self, payload: dict[str, Any]) -> None:
         context = str(payload["context"])
+        agent_id = str(payload["agent_id"])
         next_run_at = payload.get("next_run_at")
         with self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO evaluation_schedules (context, enabled, next_run_at, payload)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(context) DO UPDATE SET
+                INSERT INTO agent_schedules
+                    (context, agent_id, enabled, next_run_at, payload)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(context, agent_id) DO UPDATE SET
                     enabled = excluded.enabled,
                     next_run_at = excluded.next_run_at,
                     payload = excluded.payload
                 """,
                 (
                     context,
+                    agent_id,
                     1 if payload.get("enabled") else 0,
                     None if next_run_at is None else str(next_run_at),
                     json.dumps(payload, ensure_ascii=False, sort_keys=True),
                 ),
             )
 
-    def get_evaluation_schedule(self, context: str) -> dict[str, Any] | None:
+    def get_agent_schedule(self, context: str, agent_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT payload FROM evaluation_schedules WHERE context = ?",
-                (context,),
+                """
+                SELECT payload FROM agent_schedules
+                WHERE context = ? AND agent_id = ?
+                """,
+                (context, agent_id),
             ).fetchone()
         return json.loads(row["payload"]) if row else None
 
-    def list_due_evaluation_schedules(self, now_iso: str) -> list[dict[str, Any]]:
+    def list_due_agent_schedules(self, now_iso: str) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT payload FROM evaluation_schedules
+                SELECT payload FROM agent_schedules
                 WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
                 ORDER BY next_run_at
                 """,
                 (now_iso,),
             ).fetchall()
         return [json.loads(row["payload"]) for row in rows]
+
+    def save_evaluation_schedule(self, payload: dict[str, Any]) -> None:
+        migrated = dict(payload)
+        migrated.setdefault("agent_id", "judicial")
+        migrated.setdefault("task_kind", "evaluation")
+        self.save_agent_schedule(migrated)
+
+    def get_evaluation_schedule(self, context: str) -> dict[str, Any] | None:
+        return self.get_agent_schedule(context, "judicial")
+
+    def list_due_evaluation_schedules(self, now_iso: str) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in self.list_due_agent_schedules(now_iso)
+            if item.get("agent_id", "judicial") == "judicial"
+        ]
 
     def list_audit_events(self, limit: int = 100) -> list[AuditEvent]:
         with self._connect() as connection:

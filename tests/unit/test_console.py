@@ -54,7 +54,9 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert "一键故障演练" in page.text
     assert "创建子 Agent" in page.text
     assert "立即评测" in page.text
-    assert "启动定时评测" in page.text
+    assert "定时感知服务" in page.text
+    assert "定时巡检" in page.text
+    assert "定时评测" in page.text
     assert 'id="schedule-dialog"' in page.text
     assert 'id="report-dialog"' in page.text
     assert 'id="report-body"' in page.text
@@ -66,6 +68,8 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert "function renderMarkdown" in page.text
     assert "function renderExecutionTrace" in page.text
     assert "function openTaskReport" in page.text
+    assert "async function refreshServices" in page.text
+    assert 'agent?.role === "legislative" && creatableCount > 0' in page.text
     assert "data-report-task-id" in page.text
     assert "function streamApi" in page.text
     assert 'class="execution-trace' in page.text
@@ -407,6 +411,12 @@ def test_evaluation_schedule_supports_cron_and_timezone(tmp_path: Path) -> None:
         assert current.json()["cron_expression"] == "30 9 * * *"
         timezones = client.get("/api/timezones")
         assert "Asia/Shanghai" in timezones.json()["timezones"]
+        parent_schedule = client.get(
+            "/api/agent-schedule",
+            params={"context": "kind-test", "agent_id": "legislative"},
+        )
+        assert parent_schedule.status_code == 200
+        assert parent_schedule.json()["task_kind"] == "service_discovery"
 
         rejected = client.put(
             "/api/evaluation-schedule",
@@ -453,6 +463,90 @@ def test_evaluation_schedule_supports_cron_and_timezone(tmp_path: Path) -> None:
     assert skipped.last_status == "skipped"
     assert skipped.last_error == "没有可复评的故障演练报告"
     assert skipped.enabled is True
+
+
+def test_parent_schedule_runs_service_discovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(
+        service,
+        "_sense_services",
+        lambda request, context: {
+            "services": ["demo/catalog", "demo/payment"],
+            "new_services": ["demo/catalog"],
+            "packages": [],
+        },
+    )
+    schedule = service.set_agent_schedule(
+        EvaluationScheduleRequest(
+            context=service.context,
+            agent_id="legislative",
+            namespace="demo",
+            schedule_mode=EvaluationScheduleMode.CRON,
+            timezone="Asia/Shanghai",
+            cron_expression="*/5 * * * *",
+            enabled=True,
+        )
+    )
+    assert schedule.task_kind.value == "service_discovery"
+    stored = schedule.model_copy(
+        update={"next_run_at": datetime.now(UTC) - timedelta(minutes=1)}
+    )
+    service.registry.save_agent_schedule(stored.model_dump(mode="json"))
+
+    assert service.run_due_schedules() == ["succeeded"]
+    task = service.list_tasks(limit=10, context=service.context)[0]
+    assert task["kind"] == "service_discovery"
+    assert task["title"] == "定时感知服务"
+    assert task["request"]["scheduled"] is True
+
+
+def test_child_schedule_runs_read_only_inspection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = _service(tmp_path)
+    package = AgentPackage(
+        package_id="pkg_scheduled_payment",
+        system_id="demo-shop",
+        domain="payment",
+        version="0.1.0",
+        profile_fingerprint="a" * 64,
+        service_ids=["demo/payment"],
+        prompt_template="Follow the SOP.",
+    )
+    service.registry.save_candidate(service._legislative, package)
+    monkeypatch.setattr(
+        service,
+        "_inspect",
+        lambda request, context: {"report": {"report_id": "inspection_scheduled"}},
+    )
+    schedule = service.set_agent_schedule(
+        EvaluationScheduleRequest(
+            context=service.context,
+            agent_id=package.package_id,
+            namespace="demo",
+            schedule_mode=EvaluationScheduleMode.CRON,
+            timezone="Asia/Shanghai",
+            cron_expression="*/5 * * * *",
+            enabled=True,
+        )
+    )
+    assert schedule.task_kind.value == "inspection"
+    service.registry.save_agent_schedule(
+        schedule.model_copy(
+            update={"next_run_at": datetime.now(UTC) - timedelta(minutes=1)}
+        ).model_dump(mode="json")
+    )
+
+    assert service.run_due_schedules() == ["succeeded"]
+    task = service.list_tasks(limit=10, context=service.context)[0]
+    assert task["kind"] == "inspection"
+    assert task["title"] == "定时巡检"
+    assert task["request"]["package_id"] == package.package_id
+    assert task["request"]["scheduled"] is True
 
 
 def test_due_evaluation_replays_latest_scaled_drill(tmp_path: Path) -> None:

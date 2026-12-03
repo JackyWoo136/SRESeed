@@ -36,6 +36,7 @@ from sreseed.console.models import (
     Overview,
     PromotionRequest,
     ReportSummary,
+    ScheduledTaskKind,
     TaskKind,
     TaskRecord,
     TaskRequest,
@@ -68,6 +69,7 @@ from sreseed.domain import (
     ScenarioTruth,
     ServiceHealth,
     Severity,
+    SystemProfile,
     render_core_agent_skill_prompt,
 )
 from sreseed.evaluation import DeterministicEvaluator
@@ -665,6 +667,29 @@ class ConsoleService:
                         task_id=task_id,
                     )
                 )
+            elif task.get("kind") == TaskKind.SERVICE_DISCOVERY.value:
+                result = task.get("result") or {}
+                packages = list(result.get("packages") or [])
+                messages.append(
+                    AgentMessage(
+                        message_id=f"{task_id}:result",
+                        agent_id=agent_id,
+                        sender="agent",
+                        kind="service_discovery",
+                        title="服务感知已完成",
+                        body=(
+                            child_agent_narrative(task)
+                            if packages
+                            else (
+                                f"已感知 {len(result.get('services') or [])} 个业务服务, "
+                                "没有发现尚未覆盖的新服务。"
+                            )
+                        ),
+                        status="succeeded",
+                        created_at=self._task_output_timestamp(task),
+                        task_id=task_id,
+                    )
+                )
 
         if agent_id == "legislative":
             children = {item.agent_id: item for item in agents.values() if item.role == "executive"}
@@ -818,6 +843,8 @@ class ConsoleService:
             return self._drill(request, context)
         if request.kind is TaskKind.CHILD_AGENT:
             return self._create_child(request, context)
+        if request.kind is TaskKind.SERVICE_DISCOVERY:
+            return self._sense_services(request, context)
         return self._evaluate(request)
 
     def _inspect(self, request: TaskRequest, context: str) -> dict[str, Any]:
@@ -953,26 +980,49 @@ class ConsoleService:
         result["evaluation"] = evaluation.model_dump(mode="json")
         return result
 
-    def _create_child(self, request: TaskRequest, context: str) -> dict[str, Any]:
+    def _create_child(
+        self,
+        request: TaskRequest,
+        context: str,
+        *,
+        profile: SystemProfile | None = None,
+    ) -> dict[str, Any]:
         if not request.services:
             raise ConsoleError("creating a child agent requires at least one service")
         version = "0.1.0-ui" + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-        profile = KubernetesDiscoveryAdapter(context=context).discover(
+        discovered = profile or KubernetesDiscoveryAdapter(context=context).discover(
             system_id=request.system_id,
             environment=EnvironmentKind.LOCAL,
             namespaces=[request.namespace],
         )
-        claims = derive_baseline_claims(profile)
-        validate_knowledge_proposals(profile, claims, [])
-        self.registry.save_profile(self._legislative, profile)
+        known_services = {service.service_id for service in discovered.services}
+        requested_services = list(dict.fromkeys(request.services))
+        unknown_services = sorted(set(requested_services) - known_services)
+        if unknown_services:
+            raise ConsoleError(
+                "requested services are not present in the selected namespace: "
+                + ", ".join(unknown_services)
+            )
+        covered_services = {
+            package.service_ids[0]
+            for package in self._dedicated_packages(context)
+            if package.operations_skills
+        }
+        services = [service for service in requested_services if service not in covered_services]
+        if not services:
+            raise ConsoleError("all requested services already have a dedicated child agent")
+
+        claims = derive_baseline_claims(discovered)
+        validate_knowledge_proposals(discovered, claims, [])
+        self.registry.save_profile(self._legislative, discovered)
         self.registry.save_claims(self._legislative, claims)
         builder = AgentPackageBuilder()
         used_domains: set[str] = set()
         packages = []
-        for service_id in request.services:
+        for service_id in services:
             domain = self._dedicated_domain(service_id, used_domains)
             package = builder.build(
-                profile=profile,
+                profile=discovered,
                 claims=claims,
                 domain=domain,
                 service_ids=[service_id],
@@ -981,6 +1031,38 @@ class ConsoleService:
             self.registry.save_candidate(self._legislative, package)
             packages.append(package.model_dump(mode="json"))
         return {"package": packages[0], "packages": packages}
+
+    def _sense_services(self, request: TaskRequest, context: str) -> dict[str, Any]:
+        profile = KubernetesDiscoveryAdapter(context=context).discover(
+            system_id=request.system_id,
+            environment=EnvironmentKind.LOCAL,
+            namespaces=[request.namespace],
+        )
+        services = sorted(service.service_id for service in profile.services)
+        covered = {
+            package.service_ids[0]
+            for package in self._dedicated_packages(context)
+            if package.operations_skills
+        }
+        new_services = [service for service in services if service not in covered]
+        result: dict[str, Any] = {
+            "services": services,
+            "new_services": new_services,
+            "packages": [],
+        }
+        if new_services:
+            created = self._create_child(
+                request.model_copy(
+                    update={
+                        "kind": TaskKind.CHILD_AGENT,
+                        "services": new_services,
+                    }
+                ),
+                context,
+                profile=profile,
+            )
+            result.update(created)
+        return result
 
     def _evaluate(self, request: TaskRequest) -> dict[str, Any]:
         package = self._require_package(request.package_id)
@@ -1004,21 +1086,60 @@ class ConsoleService:
         self.registry.save_evaluation(self._judicial, evaluation)
         return {"evaluation": evaluation.model_dump(mode="json")}
 
-    def get_evaluation_schedule(self, context: str | None = None) -> EvaluationSchedule:
+    def get_agent_schedule(
+        self,
+        agent_id: str,
+        context: str | None = None,
+    ) -> EvaluationSchedule:
         selected_context = context or self.context
-        stored = self.registry.get_evaluation_schedule(selected_context)
+        agent = next(
+            (
+                item
+                for item in self.list_agents(context=selected_context)
+                if item.agent_id == agent_id
+            ),
+            None,
+        )
+        if agent is None:
+            raise ConsoleError("scheduled agent is not available in the selected cluster")
+        task_kind = self._scheduled_task_kind(agent.role)
+        namespace = (
+            agent.services[0].split("/", maxsplit=1)[0]
+            if agent.services
+            else load_settings().cluster.demo_namespace
+        )
+        stored = self.registry.get_agent_schedule(selected_context, agent_id)
         if stored is None:
             return EvaluationSchedule(
                 context=selected_context,
-                namespace=load_settings().cluster.demo_namespace,
+                agent_id=agent_id,
+                task_kind=task_kind,
+                namespace=namespace,
             )
         if "interval_minutes" in stored:
             migrated = self._migrate_legacy_evaluation_schedule(stored)
-            self.registry.save_evaluation_schedule(migrated.model_dump(mode="json"))
+            migrated = migrated.model_copy(
+                update={"agent_id": agent_id, "task_kind": task_kind, "namespace": namespace}
+            )
+            self.registry.save_agent_schedule(migrated.model_dump(mode="json"))
             return migrated
-        return EvaluationSchedule.model_validate(stored)
+        schedule = EvaluationSchedule.model_validate(stored)
+        updates: dict[str, Any] = {}
+        if schedule.task_kind is not task_kind:
+            updates["task_kind"] = task_kind
+        if task_kind is ScheduledTaskKind.INSPECTION and schedule.namespace != namespace:
+            updates["namespace"] = namespace
+        if updates:
+            schedule = schedule.model_copy(update=updates)
+        return schedule
 
-    def set_evaluation_schedule(self, request: EvaluationScheduleRequest) -> EvaluationSchedule:
+    def get_evaluation_schedule(self, context: str | None = None) -> EvaluationSchedule:
+        return self.get_agent_schedule("judicial", context)
+
+    def set_agent_schedule(
+        self,
+        request: EvaluationScheduleRequest,
+    ) -> EvaluationSchedule:
         selected_context = request.context or self.context
         moment = datetime.now(UTC)
         cron_expression = canonical_cron_expression(
@@ -1030,7 +1151,7 @@ class ConsoleService:
             custom_expression=request.cron_expression,
         )
         with self._schedule_lock:
-            current = self.get_evaluation_schedule(selected_context)
+            current = self.get_agent_schedule(request.agent_id, selected_context)
             next_run_at = (
                 next_cron_run(cron_expression, request.timezone, moment)
                 if request.enabled
@@ -1038,7 +1159,13 @@ class ConsoleService:
             )
             schedule = EvaluationSchedule(
                 context=selected_context,
-                namespace=request.namespace or current.namespace,
+                agent_id=request.agent_id,
+                task_kind=current.task_kind,
+                namespace=(
+                    current.namespace
+                    if current.task_kind is ScheduledTaskKind.INSPECTION
+                    else request.namespace or current.namespace
+                ),
                 schedule_mode=request.schedule_mode,
                 timezone=request.timezone,
                 minute=request.minute,
@@ -1052,19 +1179,28 @@ class ConsoleService:
                 last_status=current.last_status,
                 last_error=None if request.enabled else current.last_error,
             )
-            self.registry.save_evaluation_schedule(schedule.model_dump(mode="json"))
+            self.registry.save_agent_schedule(schedule.model_dump(mode="json"))
         return schedule
 
-    def run_due_evaluations(self, now: datetime | None = None) -> list[str]:
+    def set_evaluation_schedule(
+        self,
+        request: EvaluationScheduleRequest,
+    ) -> EvaluationSchedule:
+        return self.set_agent_schedule(request)
+
+    def run_due_schedules(self, now: datetime | None = None) -> list[str]:
         moment = now or datetime.now(UTC)
         moment = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
         with self._schedule_lock:
-            due = [
-                EvaluationSchedule.model_validate(item)
-                for item in self.registry.list_due_evaluation_schedules(moment.isoformat())
-            ]
+            due = []
+            for item in self.registry.list_due_agent_schedules(moment.isoformat()):
+                if "interval_minutes" in item:
+                    migrated = self._migrate_legacy_evaluation_schedule(item)
+                    self.registry.save_agent_schedule(migrated.model_dump(mode="json"))
+                    continue
+                due.append(EvaluationSchedule.model_validate(item))
             for schedule in due:
-                self.registry.save_evaluation_schedule(
+                self.registry.save_agent_schedule(
                     schedule.model_copy(
                         update={
                             "next_run_at": next_cron_run(
@@ -1077,8 +1213,16 @@ class ConsoleService:
                 )
         completed: list[str] = []
         for schedule in due:
-            completed.append(self._run_scheduled_evaluation(schedule, moment))
+            if schedule.task_kind is ScheduledTaskKind.SERVICE_DISCOVERY:
+                completed.append(self._run_scheduled_service_discovery(schedule, moment))
+            elif schedule.task_kind is ScheduledTaskKind.INSPECTION:
+                completed.append(self._run_scheduled_inspection(schedule, moment))
+            else:
+                completed.append(self._run_scheduled_evaluation(schedule, moment))
         return completed
+
+    def run_due_evaluations(self, now: datetime | None = None) -> list[str]:
+        return self.run_due_schedules(now)
 
     @staticmethod
     def _migrate_legacy_evaluation_schedule(payload: dict[str, Any]) -> EvaluationSchedule:
@@ -1095,6 +1239,8 @@ class ConsoleService:
             cron_expression = "0 * * * *"
         return EvaluationSchedule(
             context=str(payload["context"]),
+            agent_id=str(payload.get("agent_id", "judicial")),
+            task_kind=ScheduledTaskKind(payload.get("task_kind", "evaluation")),
             namespace=str(payload["namespace"]),
             schedule_mode=schedule_mode,
             timezone="Asia/Shanghai",
@@ -1111,6 +1257,60 @@ class ConsoleService:
                 else payload.get("last_error")
             ),
         )
+
+    @staticmethod
+    def _scheduled_task_kind(role: str) -> ScheduledTaskKind:
+        if role == "legislative":
+            return ScheduledTaskKind.SERVICE_DISCOVERY
+        if role == "executive":
+            return ScheduledTaskKind.INSPECTION
+        return ScheduledTaskKind.EVALUATION
+
+    def _run_scheduled_service_discovery(
+        self,
+        schedule: EvaluationSchedule,
+        moment: datetime,
+    ) -> str:
+        status = "succeeded"
+        error: str | None = None
+        try:
+            self.run_task(
+                TaskRequest(
+                    kind=TaskKind.SERVICE_DISCOVERY,
+                    namespace=schedule.namespace,
+                    context=schedule.context,
+                    scheduled=True,
+                    system_id=f"{schedule.context}/{schedule.namespace}",
+                )
+            )
+        except ConsoleError as exc:
+            status = "failed"
+            error = str(exc)
+        self._complete_schedule(schedule, moment, status=status, error=error)
+        return status
+
+    def _run_scheduled_inspection(
+        self,
+        schedule: EvaluationSchedule,
+        moment: datetime,
+    ) -> str:
+        status = "succeeded"
+        error: str | None = None
+        try:
+            self.run_task(
+                TaskRequest(
+                    kind=TaskKind.INSPECTION,
+                    namespace=schedule.namespace,
+                    context=schedule.context,
+                    scheduled=True,
+                    package_id=schedule.agent_id,
+                )
+            )
+        except ConsoleError as exc:
+            status = "failed"
+            error = str(exc)
+        self._complete_schedule(schedule, moment, status=status, error=error)
+        return status
 
     def _run_scheduled_evaluation(self, schedule: EvaluationSchedule, moment: datetime) -> str:
         drill = self._latest_replayable_drill(schedule.context, schedule.namespace)
@@ -1140,8 +1340,20 @@ class ConsoleService:
             except ConsoleError as exc:
                 status = "failed"
                 error = str(exc)
-        current = self.get_evaluation_schedule(schedule.context)
-        self.registry.save_evaluation_schedule(
+        self._complete_schedule(schedule, moment, status=status, error=error)
+        return status
+
+    def _complete_schedule(
+        self,
+        schedule: EvaluationSchedule,
+        moment: datetime,
+        *,
+        status: str,
+        error: str | None,
+    ) -> None:
+        stored = self.registry.get_agent_schedule(schedule.context, schedule.agent_id)
+        current = EvaluationSchedule.model_validate(stored) if stored else schedule
+        self.registry.save_agent_schedule(
             current.model_copy(
                 update={
                     "last_run_at": moment,
@@ -1150,7 +1362,6 @@ class ConsoleService:
                 }
             ).model_dump(mode="json")
         )
-        return status
 
     def _latest_replayable_drill(self, context: str, namespace: str) -> dict[str, Any] | None:
         for task in self.registry.list_tasks(limit=1000):
@@ -1396,7 +1607,10 @@ class ConsoleService:
     def _package_contexts(self) -> dict[str, str]:
         contexts: dict[str, str] = {}
         for task in self.registry.list_tasks(limit=10_000):
-            if task.get("kind") != TaskKind.CHILD_AGENT.value:
+            if task.get("kind") not in {
+                TaskKind.CHILD_AGENT.value,
+                TaskKind.SERVICE_DISCOVERY.value,
+            }:
                 continue
             result = task.get("result") or {}
             created = list(result.get("packages") or [])
@@ -1422,7 +1636,7 @@ class ConsoleService:
     @staticmethod
     def _task_agent_id(task: dict[str, Any]) -> str | None:
         kind = task.get("kind")
-        if kind == TaskKind.CHILD_AGENT.value:
+        if kind in {TaskKind.CHILD_AGENT.value, TaskKind.SERVICE_DISCOVERY.value}:
             return "legislative"
         if kind == TaskKind.EVALUATION.value:
             return "judicial"
@@ -1463,9 +1677,12 @@ class ConsoleService:
     @staticmethod
     def _title(request: TaskRequest) -> str:
         titles = {
-            TaskKind.INSPECTION: "手动巡检",
+            TaskKind.INSPECTION: "定时巡检" if request.scheduled else "手动巡检",
             TaskKind.DRILL: "故障演练",
             TaskKind.CHILD_AGENT: "创建子 Agent",
+            TaskKind.SERVICE_DISCOVERY: (
+                "定时感知服务" if request.scheduled else "感知服务"
+            ),
             TaskKind.EVALUATION: "定时评测" if request.scheduled else "手动评测",
         }
         return titles[request.kind]

@@ -1199,8 +1199,8 @@
           </button>
         </div>
         <div class="schedule-entry">
-          <span id="schedule-status">定时评测未启动</span>
-          <button id="schedule-open" class="quick-action" type="button">定时评测</button>
+          <span id="schedule-status">选择 Agent 后配置定时任务</span>
+          <button id="schedule-open" class="quick-action" type="button" disabled>定时任务</button>
         </div>
       </section>
       <div class="task-list-heading">
@@ -1214,13 +1214,13 @@
     <form class="schedule-form" id="schedule-form">
       <div class="schedule-header">
         <div class="schedule-heading">
-          <strong id="schedule-title">定时评测</strong>
+          <strong id="schedule-title">定时任务</strong>
         </div>
         <button class="schedule-close" id="schedule-close" type="button" aria-label="关闭">×</button>
       </div>
       <p id="schedule-form-notice" hidden></p>
       <p class="schedule-label">运行频率</p>
-          <div class="schedule-tabs" role="tablist" aria-label="定时评测频率">
+          <div class="schedule-tabs" role="tablist" aria-label="定时任务频率">
             <button class="schedule-tab" type="button" data-schedule-mode="hourly">每小时</button>
             <button class="schedule-tab active" type="button" data-schedule-mode="daily">每天</button>
             <button class="schedule-tab" type="button" data-schedule-mode="weekly">每周</button>
@@ -1267,7 +1267,7 @@
           <p class="schedule-preview" id="schedule-preview">每天 09:00 · cron <code>0 9 * * *</code> · Asia/Shanghai</p>
           <div class="dialog-actions">
             <button class="quick-action" id="schedule-cancel" type="button">取消</button>
-            <button class="quick-action primary" id="schedule-toggle" type="submit">启动定时评测</button>
+            <button class="quick-action primary" id="schedule-toggle" type="submit">启动定时任务</button>
           </div>
     </form>
   </dialog>
@@ -1325,6 +1325,7 @@
       scheduleDialog: document.querySelector("#schedule-dialog"),
       scheduleForm: document.querySelector("#schedule-form"),
       scheduleFormNotice: document.querySelector("#schedule-form-notice"),
+      scheduleTitle: document.querySelector("#schedule-title"),
       scheduleOpen: document.querySelector("#schedule-open"),
       scheduleClose: document.querySelector("#schedule-close"),
       scheduleCancel: document.querySelector("#schedule-cancel"),
@@ -1348,6 +1349,7 @@
       chatBusy: false,
       conversationBusy: false,
       reportRequestToken: 0,
+      scheduleRequestToken: 0,
       schedule: null,
       scheduleMode: "daily",
       scheduleTimer: null
@@ -1587,6 +1589,28 @@
 
     function selectedAgent() {
       return state.agents.find((agent) => agent.agent_id === state.selectedAgentId) || null;
+    }
+
+    function scheduleCopy(agent = selectedAgent()) {
+      if (agent?.role === "legislative") {
+        return {
+          name: "定时感知服务",
+          running: "感知服务",
+          completed: "定时感知服务已完成，新服务和子 Agent 列表已刷新"
+        };
+      }
+      if (agent?.role === "executive") {
+        return {
+          name: "定时巡检",
+          running: "巡检",
+          completed: "定时巡检已完成，报告已进入当前子 Agent"
+        };
+      }
+      return {
+        name: "定时评测",
+        running: "评测",
+        completed: "定时评测已完成，报告已进入评测 Agent"
+      };
     }
 
     function initials(agent) {
@@ -1908,18 +1932,21 @@
       const agent = selectedAgent();
       const executive = agent?.role === "executive";
       const targetReady = Boolean(selectedDrillTarget());
+      const creatableCount = creatableServices().length;
       const rules = {
         inspection: executive,
         drill: ["executive", "legislative"].includes(agent?.role) && targetReady,
-        child_agent: creatableServices().length > 0,
+        child_agent: agent?.role === "legislative" && creatableCount > 0,
         evaluation: Boolean(latestDrill(agent))
       };
       document.querySelectorAll("[data-action]").forEach((button) => {
         const enabled = rules[button.dataset.action] && !state.busy;
         button.disabled = !enabled;
         if (!enabled && !state.busy) {
-          button.title = button.dataset.action === "child_agent"
-            ? "当前 Namespace 中的业务服务已经有带运维 SOP 的子 Agent"
+          button.title = button.dataset.action === "child_agent" && agent?.role !== "legislative"
+            ? "只有父 Agent 可以创建子 Agent"
+            : button.dataset.action === "child_agent"
+              ? "当前 Namespace 中的业务服务已经有带运维 SOP 的子 Agent"
             : button.dataset.action === "drill"
               ? "创建子 Agent 后才能选择演练目标"
               : "请先在左侧选择适用的 Agent";
@@ -1927,13 +1954,17 @@
           button.title = "";
         }
       });
+      elements.scheduleOpen.disabled = !agent || state.busy;
+      elements.scheduleOpen.title = agent ? "" : "请先在左侧选择 Agent";
     }
 
     function visibleTasks() {
       const agent = selectedAgent();
       if (!agent) return state.tasks;
       if (agent.role === "legislative") {
-        return state.tasks.filter((task) => ["child_agent", "drill"].includes(task.kind));
+        return state.tasks.filter((task) =>
+          ["child_agent", "service_discovery", "drill"].includes(task.kind)
+        );
       }
       if (agent.role === "judicial") {
         return state.tasks.filter((task) => task.kind === "evaluation");
@@ -1954,6 +1985,10 @@
       if (task.kind === "inspection") return `${request.namespace} · 只读巡检`;
       if (task.kind === "child_agent") {
         return `${(request.services || []).length} 个服务 · ${request.namespace}`;
+      }
+      if (task.kind === "service_discovery") {
+        const result = task.result || {};
+        return `感知 ${result.services?.length || 0} 个服务 · 新增 ${result.new_services?.length || 0} 个`;
       }
       return `${request.namespace} · 独立评测`;
     }
@@ -2210,6 +2245,7 @@
         state.conversations = [];
         state.selectedConversationId = null;
         state.messages = [];
+        state.schedule = null;
       }
       renderAgents();
       renderHeader();
@@ -2217,9 +2253,11 @@
       renderActions();
       renderTaskRecords();
       renderChatComposer();
+      renderSchedule();
       try {
         await loadConversations();
         await loadMessages();
+        await loadSchedule();
       } catch (error) {
         state.conversations = [];
         state.selectedConversationId = null;
@@ -2230,9 +2268,18 @@
       }
     }
 
+    async function refreshServices() {
+      const namespace = elements.namespace.value.trim() || "default";
+      const servicePayload = await api(
+        `/api/services?${query({ context: state.context, namespace })}`
+      );
+      state.services = servicePayload.services;
+      renderActions();
+      return state.services;
+    }
+
     async function refreshWorkspace(preferredAgentId = null) {
       if (!state.context) return;
-      const namespace = elements.namespace.value.trim() || "default";
       const contextQuery = query({ context: state.context });
       const [agents, reports, tasks] = await Promise.all([
         api(`/api/agents?${contextQuery}`),
@@ -2243,10 +2290,7 @@
       state.reports = reports;
       state.tasks = tasks;
       try {
-        const servicePayload = await api(
-          `/api/services?${query({ context: state.context, namespace })}`
-        );
-        state.services = servicePayload.services;
+        await refreshServices();
         elements.connection.textContent = "已连接";
         elements.connection.classList.remove("failed");
       } catch (error) {
@@ -2265,6 +2309,7 @@
         state.conversations = [];
         state.selectedConversationId = null;
         state.messages = [];
+        state.schedule = null;
       }
       renderHeader();
       renderAgents();
@@ -2272,8 +2317,10 @@
       renderActions();
       renderTaskRecords();
       renderChatComposer();
+      renderSchedule();
       await loadConversations();
       await loadMessages();
+      await loadSchedule();
     }
 
     function taskBody(kind) {
@@ -2565,6 +2612,8 @@
     }
 
     function renderSchedule() {
+      const agent = selectedAgent();
+      const copy = scheduleCopy(agent);
       const schedule = state.schedule;
       const enabled = Boolean(schedule?.enabled);
       state.scheduleMode = schedule?.schedule_mode || "daily";
@@ -2579,17 +2628,37 @@
         }
         elements.scheduleTimezone.value = schedule.timezone;
       }
-      elements.scheduleToggle.textContent = enabled ? "停止定时评测" : "启动定时评测";
+      elements.scheduleTitle.textContent = copy.name;
+      elements.scheduleOpen.textContent = copy.name;
+      elements.scheduleToggle.textContent = enabled ? `停止${copy.name}` : `启动${copy.name}`;
       elements.scheduleToggle.classList.toggle("primary", !enabled);
-      elements.scheduleStatus.textContent = enabled
-        ? `已启用 · 下次 ${formatScheduleTime(schedule.next_run_at, schedule.timezone)}`
-        : "定时评测未启动";
+      elements.scheduleStatus.textContent = !agent
+        ? "选择 Agent 后配置定时任务"
+        : enabled
+          ? `已启用 · 下次 ${formatScheduleTime(schedule.next_run_at, schedule.timezone)}`
+          : `${copy.name}未启动`;
       renderScheduleFields();
+      renderActions();
     }
 
     async function loadSchedule() {
-      if (!state.context) return;
-      state.schedule = await api(`/api/evaluation-schedule?${query({ context: state.context })}`);
+      const agent = selectedAgent();
+      if (!state.context || !agent) {
+        state.schedule = null;
+        renderSchedule();
+        return;
+      }
+      const requestToken = ++state.scheduleRequestToken;
+      const schedule = await api(
+        `/api/agent-schedule?${query({
+          context: state.context,
+          agent_id: agent.agent_id
+        })}`
+      );
+      if (requestToken !== state.scheduleRequestToken || state.selectedAgentId !== agent.agent_id) {
+        return;
+      }
+      state.schedule = schedule;
       renderSchedule();
     }
 
@@ -2612,11 +2681,14 @@
         return;
       }
       try {
-        state.schedule = await api("/api/evaluation-schedule", {
+        const agent = selectedAgent();
+        if (!agent) throw new Error("请先选择 Agent。");
+        state.schedule = await api("/api/agent-schedule", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             context: state.context,
+            agent_id: agent.agent_id,
             namespace: elements.namespace.value.trim() || "default",
             schedule_mode: values.mode,
             timezone: values.timezone,
@@ -2630,9 +2702,10 @@
         });
         renderSchedule();
         elements.scheduleDialog.close();
+        const copy = scheduleCopy(agent);
         show(enabled
-          ? `已启动定时评测：${scheduleDescription(values)}（${values.timezone}）。`
-          : "已停止定时评测。");
+          ? `已启动${copy.name}：${scheduleDescription(values)}（${values.timezone}）。`
+          : `已停止${copy.name}。`);
       } catch (error) {
         showScheduleForm(error.message, true);
       }
@@ -2645,6 +2718,7 @@
     }
 
     function openScheduleForm() {
+      if (!selectedAgent()) return;
       renderSchedule();
       elements.scheduleFormNotice.hidden = true;
       elements.scheduleFormNotice.textContent = "";
@@ -2652,6 +2726,15 @@
     }
 
     async function watchSchedule() {
+      const agent = selectedAgent();
+      if (!agent) return;
+      if (agent.role === "legislative") {
+        try {
+          await refreshServices();
+        } catch {
+          // Keep schedule polling alive when service discovery is temporarily unavailable.
+        }
+      }
       if (!state.schedule?.enabled) return;
       const previous = state.schedule.last_run_at;
       try {
@@ -2660,11 +2743,12 @@
         return;
       }
       if (state.schedule?.last_run_at && state.schedule.last_run_at !== previous) {
-        await refreshWorkspace("judicial").catch(() => {});
+        await refreshWorkspace(agent.agent_id).catch(() => {});
         const status = state.schedule.last_status;
+        const copy = scheduleCopy(agent);
         show(status === "succeeded"
-          ? "定时评测已完成，报告已进入评测 Agent 会话。"
-          : `定时评测${status === "skipped" ? "跳过" : "失败"}: ${state.schedule.last_error || "未知原因"}`,
+          ? `${copy.completed}。`
+          : `${copy.name}${status === "skipped" ? "跳过" : "失败"}: ${state.schedule.last_error || "未知原因"}`,
           status !== "succeeded");
       }
     }
@@ -2693,7 +2777,6 @@
         elements.cluster.value = state.context;
         elements.badge.textContent = `${state.context} / ${elements.namespace.value}`;
         await refreshWorkspace();
-        await loadSchedule();
         show("集群工作台已就绪。");
       } catch (error) {
         show(error.message, true);
@@ -2731,7 +2814,6 @@
       show(`正在切换到 ${state.context}...`);
       try {
         await refreshWorkspace();
-        await loadSchedule();
         show(`已切换到 ${state.context}.`);
       } catch (error) {
         show(error.message, true);

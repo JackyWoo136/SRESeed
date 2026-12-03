@@ -154,6 +154,8 @@ def task_command_narrative(task: dict[str, Any]) -> str:
     namespace = request.get("namespace") or "default"
     kind = task.get("kind")
     if kind == "inspection":
+        if request.get("scheduled"):
+            return f"请按设定频率, 对 {namespace} 中该子 Agent 负责的服务执行只读巡检。"
         return f"请对 {namespace} 中的受管服务立即执行一次只读巡检。"
     if kind == "drill":
         deployment = request.get("deployment") or "目标工作负载"
@@ -167,6 +169,11 @@ def task_command_narrative(task: dict[str, Any]) -> str:
         return (
             f"请学习集群中 {namespace} 的运行结构, "
             f"并为 {len(services)} 个微服务分别创建一个只读子 Agent。"
+        )
+    if kind == "service_discovery":
+        return (
+            f"请按设定频率感知 {namespace} 中的服务变化, "
+            "并为尚未覆盖的业务服务创建只读子 Agent。"
         )
     if request.get("scheduled"):
         return "请按设定频率, 对最近一次故障调查执行独立评测。"

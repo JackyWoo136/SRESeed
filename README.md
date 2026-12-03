@@ -356,9 +356,9 @@ uv run sreseed console
 
 统一网关同时提供 `GET /api/tool-gateway/agents/{agent_id}/tools` 工具目录和 `POST /api/tool-gateway/agents/{agent_id}/invoke` 调用接口，HTTP API 与模型内部调用复用同一套角色、Package、Namespace 和服务白名单校验，并写入审计事件。Prometheus 工具只允许选择预定义的请求速率、错误比例、延迟、可用副本、CPU、内存和重启指标，由网关构造作用域化 PromQL；Kubernetes Metrics API 不可用或无数据时，子 Agent 必须用服务作用域内的 Prometheus CPU 与内存查询兜底。模型不能提交任意 PromQL，也不能执行 Shell、`kubectl` 或写操作。
 
-右侧任务中心提供一键巡检、一键故障演练、创建子 Agent、立即评测和定时评测。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮会为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent。父 Agent 同时根据该服务的工作负载、依赖和 SLO 写入独立运维 Skill；子 Agent 的调查动作必须按 Skill 中的 SOP 顺序执行。
+右侧任务中心提供一键巡检、一键故障演练、创建子 Agent 和立即评测。演练目标从当前子 Agent 的服务范围内选择，缩容完成后自动恢复；只有缩容到 0 的已知场景会自动带上独立真值。创建按钮只在父 Agent 页面出现可用状态，并为当前 Namespace 中每个尚未拥有专属子 Agent 的微服务各创建一个只读子 Agent；页面会周期刷新服务列表，因此新部署的服务不需要手动刷新浏览器。父 Agent 同时根据该服务的工作负载、依赖和 SLO 写入独立运维 Skill；子 Agent 的调查动作必须按 Skill 中的 SOP 顺序执行。
 
-「定时评测」会打开二级表单。表单里可以按每小时、每天、每周、每月或标准五字段 Cron 设置运行频率，并选择 IANA 时区。启动后，控制台会按保存的计划复评当前集群最近一次缩容到 0 的故障演练；停止后可以重新编辑频率。调度定义按 kube context 保存在 SQLite 中，控制台重启后仍然有效。所有任务继续经过作用域、沙箱标签、确定性 Oracle 和人工晋级规则，模型对话不会绕过治理边界。
+定时任务随当前 Agent 改变：父 Agent 使用「定时感知服务」，发现新服务后自动创建对应只读子 Agent；业务子 Agent 使用「定时巡检」，周期执行自身服务范围内的只读巡检；评测 Agent 保留「定时评测」，复评当前集群最近一次缩容到 0 的故障演练。三个入口共用按小时、每天、每周、每月或标准五字段 Cron 的频率设置和 IANA 时区选择，但每个 Agent 的调度独立保存。调度定义按 kube context 和 Agent 存入 SQLite，控制台重启后仍然有效。
 
 清理集群：
 

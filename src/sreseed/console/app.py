@@ -44,7 +44,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     async def loop() -> None:
         while not stop.is_set():
             with suppress(Exception):
-                await asyncio.to_thread(app.state.service.run_due_evaluations)
+                await asyncio.to_thread(app.state.service.run_due_schedules)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=1)
             except TimeoutError:
@@ -299,6 +299,10 @@ def create_app(service: ConsoleService) -> FastAPI:
     def evaluation_schedule(context: str | None = None) -> Any:
         return service.get_evaluation_schedule(context).model_dump(mode="json")
 
+    @app.get("/api/agent-schedule")
+    def agent_schedule(agent_id: str, context: str | None = None) -> Any:
+        return service.get_agent_schedule(agent_id, context).model_dump(mode="json")
+
     @app.get("/api/timezones")
     def timezones() -> Any:
         return {
@@ -309,6 +313,10 @@ def create_app(service: ConsoleService) -> FastAPI:
     @app.put("/api/evaluation-schedule")
     def update_evaluation_schedule(request: EvaluationScheduleRequest) -> Any:
         return service.set_evaluation_schedule(request).model_dump(mode="json")
+
+    @app.put("/api/agent-schedule")
+    def update_agent_schedule(request: EvaluationScheduleRequest) -> Any:
+        return service.set_agent_schedule(request).model_dump(mode="json")
 
     @app.post("/api/tasks")
     def create_task(request: TaskRequest) -> Any:
