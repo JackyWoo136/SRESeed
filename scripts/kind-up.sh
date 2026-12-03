@@ -48,6 +48,7 @@ kubectl config use-context "${CONTEXT}" >/dev/null
 kubectl apply -f "${ROOT_DIR}/deploy/demo/shop.yaml"
 kubectl apply -f "${ROOT_DIR}/deploy/monitoring/namespace.yaml" \
   -f "${ROOT_DIR}/deploy/monitoring/kube-state-metrics.yaml" \
+  -f "${ROOT_DIR}/deploy/monitoring/metrics-server.yaml" \
   -f "${ROOT_DIR}/deploy/monitoring/prometheus.yaml"
 rendered_grafana="$(mktemp)"
 cleanup_grafana() { rm -f "${rendered_grafana}"; }
@@ -72,6 +73,11 @@ for deployment in "${DEMO_DEPLOYMENTS[@]}"; do
 done
 kubectl rollout status deployment/kube-state-metrics \
   -n "${MONITORING_NAMESPACE}" --timeout=600s
+kubectl rollout status deployment/metrics-server \
+  -n "${MONITORING_NAMESPACE}" --timeout=600s
+kubectl wait --for=condition=Available \
+  apiservice/v1beta1.metrics.k8s.io \
+  --timeout=180s
 kubectl rollout restart deployment/prometheus deployment/grafana \
   -n "${MONITORING_NAMESPACE}"
 kubectl rollout status deployment/prometheus -n "${MONITORING_NAMESPACE}" --timeout=600s

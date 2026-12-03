@@ -91,6 +91,28 @@ def test_prometheus_records_cluster_and_service_series(project_root: Path) -> No
     assert "sreseed-demo" in config_map["data"]["prometheus.yml"]
 
 
+def test_metrics_server_is_installed_for_kind_by_default(project_root: Path) -> None:
+    documents = _documents(project_root / "deploy" / "monitoring" / "metrics-server.yaml")
+    deployment = next(item for item in documents if item["kind"] == "Deployment")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == "registry.k8s.io/metrics-server/metrics-server:v0.9.1"
+    assert "--kubelet-insecure-tls" in container["args"]
+    assert "--metric-resolution=15s" in container["args"]
+    assert container["securityContext"]["runAsNonRoot"] is True
+
+    api_services = {
+        item["metadata"]["name"]
+        for item in documents
+        if item["kind"] == "APIService"
+    }
+    assert api_services == {"v1beta1.metrics.k8s.io"}
+
+    for script_name in ("up.sh", "kind-up.sh"):
+        script = (project_root / "scripts" / script_name).read_text(encoding="utf-8")
+        assert "deploy/monitoring/metrics-server.yaml" in script
+        assert "apiservice/v1beta1.metrics.k8s.io" in script
+
+
 def test_grafana_dashboard_is_valid(project_root: Path) -> None:
     dashboard = json.loads(
         (project_root / "deploy" / "monitoring" / "grafana-dashboard.json").read_text(

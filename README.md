@@ -294,6 +294,7 @@ bash scripts/kind-up.sh
 - 五个 ClusterIP Service 和对应的 PodDisruptionBudget；
 - 持续生成商品浏览、详情和下单请求的 `loadgen`。基准约4 RPS，请求间隔服从指数分布，并叠加周期波动与短时突发；
 - 带 `sreseed.io/sandbox=true` 标签的隔离 Namespace；
+- metrics-server v0.9.1，注册 `metrics.k8s.io/v1beta1`，供子 Agent 与 `kubectl top` 读取 Pod CPU、内存；
 - Prometheus、kube-state-metrics 和 Grafana。五个业务服务都暴露 `/metrics`，Prometheus 同时采集服务请求与下游依赖延迟、API Server、cAdvisor 和 kube-state-metrics，并把请求速率、错误比例、副本、CPU 与内存写入 recording rules。
 
 运行完整生命周期：
@@ -340,6 +341,8 @@ bash scripts/monitoring-ui.sh
 - Prometheus：<http://127.0.0.1:9090>。请求速率大约需要一分钟采样后才出现，因为 recording rule 使用 `rate(...[1m])`。
 
 面板包含演示服务请求速率、5xx 比例、可用副本、容器 CPU、内存、Pod 重启和采集目标状态。监控组件运行在 `sreseed-monitoring`，该 Namespace 没有沙箱标签，故障注入不能修改它。
+
+`metrics-server` 默认使用仅适用于本地 kind 沙箱的 `--kubelet-insecure-tls`，因为 kind kubelet 使用自签名证书。可以用 `kubectl top pods -n sreseed-demo` 验证 Metrics API；共享或生产集群应改为信任 kubelet CA，而不是沿用该参数。
 
 ### 打开控制台
 

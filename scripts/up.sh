@@ -17,6 +17,7 @@ MONITORING_NAMESPACE="${SRESEED_MONITORING_NAMESPACE}"
 RUN_DIR="${ROOT_DIR}/.sreseed/run"
 rendered_grafana=""
 DEMO_DEPLOYMENTS=(catalog inventory shipping payment checkout loadgen)
+MONITORING_DEPLOYMENTS=(kube-state-metrics metrics-server prometheus grafana)
 
 mkdir -p "${RUN_DIR}"
 
@@ -154,14 +155,25 @@ deployment_ready() {
   [[ -n "${desired}" && "${desired}" != "0" && "${available}" == "${desired}" ]]
 }
 
+metrics_api_ready() {
+  local available
+  available="$(
+    kubectl --context "${CONTEXT}" get apiservice v1beta1.metrics.k8s.io \
+      -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' \
+      2>/dev/null || true
+  )"
+  [[ "${available}" == "True" ]]
+}
+
 workloads_ready() {
   local name
   for name in "${DEMO_DEPLOYMENTS[@]}"; do
     deployment_ready "${DEMO_NAMESPACE}" "${name}" || return 1
   done
-  for name in kube-state-metrics prometheus grafana; do
+  for name in "${MONITORING_DEPLOYMENTS[@]}"; do
     deployment_ready "${MONITORING_NAMESPACE}" "${name}" || return 1
   done
+  metrics_api_ready
 }
 
 apply_workloads() {
@@ -170,6 +182,7 @@ apply_workloads() {
   kubectl --context "${CONTEXT}" apply \
     -f "${ROOT_DIR}/deploy/monitoring/namespace.yaml" \
     -f "${ROOT_DIR}/deploy/monitoring/kube-state-metrics.yaml" \
+    -f "${ROOT_DIR}/deploy/monitoring/metrics-server.yaml" \
     -f "${ROOT_DIR}/deploy/monitoring/prometheus.yaml"
   rendered_grafana="$(mktemp)"
   uv run python -m sreseed.settings --render "${ROOT_DIR}/deploy/monitoring/grafana.yaml" \
@@ -193,10 +206,13 @@ apply_workloads() {
     kubectl --context "${CONTEXT}" --namespace "${DEMO_NAMESPACE}" \
       rollout status "deployment/${name}" --timeout=180s
   done
-  for name in kube-state-metrics prometheus grafana; do
+  for name in "${MONITORING_DEPLOYMENTS[@]}"; do
     kubectl --context "${CONTEXT}" --namespace "${MONITORING_NAMESPACE}" \
       rollout status "deployment/${name}" --timeout=600s
   done
+  kubectl --context "${CONTEXT}" wait --for=condition=Available \
+    apiservice/v1beta1.metrics.k8s.io \
+    --timeout=180s
 }
 
 ensure_workloads() {
