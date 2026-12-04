@@ -197,25 +197,58 @@ class KubernetesObservationTools:
         service_id: str | None = None,
     ) -> list[Observation]:
         self._authorize("kubernetes.read", namespace, service_id)
-        allowed_names = {
-            resource.name
+        deployments = [
+            resource
             for resource in self.package.resource_scope
-            if resource.namespace == namespace
-            and resource.kind in {"Deployment", "StatefulSet", "DaemonSet"}
-        }
-        if service_id:
+            if resource.namespace == namespace and resource.kind == "Deployment"
+        ]
+        selector: dict[str, str] | None = None
+        if service_id is not None:
             service_name = self._service_name(service_id)
-            allowed_names = {name for name in allowed_names if name == service_name}
+            if not service_name or (
+                "/" in service_id and service_id != f"{namespace}/{service_name}"
+            ):
+                raise ClusterSafetyError(f"service {service_id} is outside namespace {namespace}")
+            if self.package.operations_skills:
+                bound_refs = {
+                    ref
+                    for skill in self.package.operations_skills
+                    if skill.service_id == service_id
+                    for ref in skill.workload_refs
+                }
+                deployments = [ref for ref in deployments if ref.identity in bound_refs]
+            else:
+                # Legacy packages lack service-to-workload bindings. Service selectors
+                # match pod template labels, not deployment names or metadata labels.
+                if not deployments or not any(
+                    ref.namespace == namespace
+                    and ref.kind == "Service"
+                    and ref.name == service_name
+                    for ref in self.package.resource_scope
+                ):
+                    return []
+                service = self._core.read_namespaced_service(service_name, namespace)
+                selector = service.spec.selector if service.spec else None
+                if not selector:
+                    return []
         observations: list[Observation] = []
-        for deployment in self._apps.list_namespaced_deployment(namespace).items:
+        for name in sorted({ref.name for ref in deployments}):
+            try:
+                deployment = self._apps.read_namespaced_deployment(name, namespace)
+            except ApiException as exc:
+                if exc.status == 404:
+                    continue
+                raise
             metadata = deployment.metadata
             spec = deployment.spec
             status = deployment.status
-            if metadata is None or spec is None or status is None or not metadata.name:
+            if metadata is None or spec is None or status is None or metadata.name != name:
                 continue
-            name = metadata.name
-            if allowed_names and name not in allowed_names:
-                continue
+            if selector is not None:
+                template_meta = spec.template.metadata if spec.template else None
+                labels = (template_meta.labels or {}) if template_meta else {}
+                if not all(labels.get(key) == value for key, value in selector.items()):
+                    continue
             desired = spec.replicas or 0
             ready = status.ready_replicas or 0
             available = status.available_replicas or 0

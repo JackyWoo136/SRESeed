@@ -14,6 +14,7 @@ from sreseed.adapters import (
     KubernetesObservationTools,
 )
 from sreseed.artifacts import write_json_artifact
+from sreseed.console.alert_monitor import AVAILABILITY, read_availability
 from sreseed.control_plane import (
     KnowledgePlanner,
     LLMKnowledgePlanner,
@@ -220,7 +221,7 @@ def sandbox_e2e(
     namespace = namespace or settings.cluster.demo_namespace
     database = database or Path(settings.storage.e2e_database)
     output_dir = output_dir or Path(settings.storage.e2e_output)
-    version = "0.1.0-e2e." + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    version = "0.1.0-" + datetime.now(UTC).strftime("%Y%m%d%H%M%S")
     registry = SQLiteRegistry(database)
     legislative, executive, judicial = _actors()
     human = ActorContext(actor_id=approved_by, plane=AuthorityPlane.HUMAN)
@@ -305,12 +306,17 @@ def sandbox_e2e(
                 subject=experiment.experiment_id,
                 details={"actions": applied.actions_applied},
             )
+            snapshot = read_availability(context, namespace)
+            service_id = f"{namespace}/payment"
+            symptom = snapshot.symptoms.get(service_id)
+            if symptom is None:
+                raise RuntimeError(f"No availability anomaly observed for {service_id}")
             alert = Alert(
-                title="Checkout availability degraded",
-                description="Checkout requests fail because a downstream service is unavailable.",
-                severity=Severity.CRITICAL,
+                title=f"{service_id}: {AVAILABILITY}",
+                description=symptom,
+                severity=Severity.WARNING,
                 namespace=namespace,
-                service_id=f"{namespace}/checkout",
+                service_id=service_id,
             )
             tools = KubernetesObservationTools(package, context=context)
             investigation = RCAAgent(

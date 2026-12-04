@@ -50,12 +50,31 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             except TimeoutError:
                 continue
 
-    worker = asyncio.create_task(loop())
+    async def monitor() -> None:
+        while not stop.is_set():
+            try:
+                scopes = await asyncio.to_thread(app.state.service.alert_scopes)
+                for scope in sorted(scopes | app.state.viewed_alert_scopes):
+                    if stop.is_set():
+                        break
+                    try:
+                        await asyncio.to_thread(app.state.service.monitor_alerts, *scope)
+                    except Exception as exc:
+                        app.state.monitor_errors[scope] = str(exc)
+                        _LOGGER.warning("Alert scan failed for %s/%s: %s", *scope, exc)
+                    else:
+                        app.state.monitor_errors[scope] = None
+            except Exception:
+                _LOGGER.exception("Cannot enumerate alert monitoring scopes")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=15)
+
+    workers = [asyncio.create_task(loop()), asyncio.create_task(monitor())]
     try:
         yield
     finally:
         stop.set()
-        await worker
+        await asyncio.gather(*workers)
 
 
 def create_app(service: ConsoleService) -> FastAPI:
@@ -63,6 +82,8 @@ def create_app(service: ConsoleService) -> FastAPI:
 
     app = FastAPI(title="SRESeed Console", docs_url="/api/docs", lifespan=_lifespan)
     app.state.service = service
+    app.state.viewed_alert_scopes = set()
+    app.state.monitor_errors = {}
 
     @app.exception_handler(ConsoleError)
     async def handle_console_error(_request: Request, exc: ConsoleError) -> JSONResponse:
@@ -94,6 +115,17 @@ def create_app(service: ConsoleService) -> FastAPI:
     @app.get("/api/overview")
     def overview(context: str | None = None) -> Any:
         return service.overview(context=context).model_dump(mode="json")
+
+    @app.get("/api/alerts")
+    async def alerts(context: str | None = None, namespace: str | None = None) -> Any:
+        scope = (context or service.context, namespace or load_settings().cluster.demo_namespace)
+        app.state.viewed_alert_scopes.add(scope)
+        records = await asyncio.to_thread(service.alert_center.list_alerts, *scope)
+        return {
+            "alerts": records,
+            "monitor_error": app.state.monitor_errors.get(scope),
+            "scanned": scope in app.state.monitor_errors,
+        }
 
     @app.get("/api/agents")
     def agents(context: str | None = None) -> Any:

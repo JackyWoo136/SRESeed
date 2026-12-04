@@ -769,10 +769,19 @@
       min-width: 0;
       min-height: 0;
       display: grid;
-      grid-template-rows: auto auto auto minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
       background: #fff;
       border-left: 1px solid var(--line);
     }
+    .rail-panel { min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+    .center-tabs { display: flex; gap: 6px; }
+    .center-tab { border: 0; border-radius: 6px; padding: 6px 8px; background: transparent; color: var(--muted); cursor: pointer; }
+    .center-tab[aria-selected="true"] { color: var(--green-dark); background: #eef7f1; font-weight: 650; }
+    .alert-toolbar { align-items: center; gap: 8px; overflow-wrap: anywhere; }
+    .alert-toolbar button { min-height: 32px; flex: none; }
+    #alert-status { margin: 0; padding: 0 15px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+    #alert-status.bad, .alert-error { color: var(--danger); }
+    #alert-list article { overflow-wrap: anywhere; }
     .task-rail-header {
       min-height: 72px;
       padding: 16px 18px;
@@ -1344,16 +1353,20 @@
     <aside class="task-rail">
       <header class="task-rail-header">
         <div>
-          <h2>任务中心</h2>
-          <p>受控操作与运行记录</p>
+          <div class="center-tabs" role="tablist" aria-label="工作台中心">
+            <button type="button" class="center-tab" id="task-tab" role="tab" aria-controls="task-panel" aria-selected="true">任务中心</button>
+            <button type="button" class="center-tab" id="alert-tab" role="tab" aria-controls="alert-panel" aria-selected="false" tabindex="-1">告警中心</button>
+          </div>
+          <p id="center-description">受控操作与运行记录</p>
         </div>
         <span class="task-count" id="task-count">0</span>
       </header>
+      <div id="task-panel" class="rail-panel" role="tabpanel" aria-labelledby="task-tab">
       <section class="task-controls">
         <div class="action-topline">
           <p id="notice">选择左侧 Agent 后即可发起任务。</p>
           <div class="target-box">
-            <span>演练目标</span>
+            <span id="target-label">演练目标</span>
             <select class="target-select" id="target-select" aria-label="故障演练目标"></select>
           </div>
         </div>
@@ -1381,6 +1394,15 @@
         <span id="task-filter-name">全部</span>
       </div>
       <div class="task-list" id="task-list"></div>
+      </div>
+      <section id="alert-panel" class="rail-panel" role="tabpanel" aria-labelledby="alert-tab" hidden>
+        <div class="task-list-heading alert-toolbar">
+          <span id="alert-scope"></span>
+          <button type="button" class="quick-action" id="alert-refresh">刷新</button>
+        </div>
+        <p id="alert-status" role="status"></p>
+        <div class="task-list" id="alert-list"></div>
+      </section>
     </aside>
   </div>
   <dialog class="schedule-dialog" id="schedule-dialog" aria-labelledby="schedule-title">
@@ -1485,6 +1507,15 @@
       taskCount: document.querySelector("#task-count"),
       taskFilterName: document.querySelector("#task-filter-name"),
       taskList: document.querySelector("#task-list"),
+      taskTab: document.querySelector("#task-tab"),
+      alertTab: document.querySelector("#alert-tab"),
+      taskPanel: document.querySelector("#task-panel"),
+      alertPanel: document.querySelector("#alert-panel"),
+      centerDescription: document.querySelector("#center-description"),
+      alertScope: document.querySelector("#alert-scope"),
+      alertStatus: document.querySelector("#alert-status"),
+      alertList: document.querySelector("#alert-list"),
+      alertRefresh: document.querySelector("#alert-refresh"),
       reportDialog: document.querySelector("#report-dialog"),
       reportKicker: document.querySelector("#report-kicker"),
       reportTitle: document.querySelector("#report-title"),
@@ -2098,12 +2129,14 @@
       const agent = selectedAgent();
       const children = agent?.role === "executive"
         ? [agent]
-        : agent?.role === "legislative"
+        : ["legislative", "judicial"].includes(agent?.role)
           ? state.agents.filter((item) => item.role === "executive")
           : [];
-      return children.flatMap((child) => (child.services || []).map((service) => ({
+      const namespace = elements.namespace.value.trim() || "default";
+      return children.flatMap((child) => (child.services || [])
+        .filter(service => service.split("/")[0] === namespace).map((service) => ({
         value: `${child.agent_id}|${service}`,
-        label: agent?.role === "legislative"
+        label: agent?.role !== "executive"
           ? `${service.split("/").at(-1)} · ${child.name}`
           : service,
         packageId: child.agent_id,
@@ -2117,11 +2150,16 @@
 
     function renderTarget() {
       const targets = drillTargets();
+      const judicial = selectedAgent()?.role === "judicial";
+      document.getElementById("target-label").textContent = judicial ? "评测目标" : "演练目标";
+      elements.target.setAttribute("aria-label", judicial ? "评测目标" : "故障演练目标");
+      elements.target.disabled = !targets.length || state.busy;
       const previous = elements.target.value;
       elements.target.innerHTML = targets.map((target) =>
         `<option value="${escapeHtml(target.value)}">${escapeHtml(target.label)}</option>`
-      ).join("") || "<option value=''>创建子 Agent 后可选择演练目标</option>";
+      ).join("") || "<option value=''>当前 Namespace 没有可选的子 Agent</option>";
       const preferred = targets.find((target) => target.value === previous)
+        || (judicial && targets.find(target => replayableDrill(target)))
         || targets.find((target) => target.service.endsWith("/payment"))
         || targets.at(-1);
       elements.target.value = preferred?.value || "";
@@ -2129,14 +2167,21 @@
 
     function latestDrill(agent) {
       if (!agent || !["executive", "judicial"].includes(agent.role)) return null;
+      return replayableDrill(selectedDrillTarget());
+    }
+
+    function replayableDrill(target) {
+      if (!target) return null;
       return state.tasks.find((task) => {
         const request = task.request || {};
         const result = task.result || {};
         return task.kind === "drill"
           && task.status === "succeeded"
+          && !result.preexisting_alert
           && result.investigation?.report_id
           && Number(request.replicas) === 0
-          && (agent.role === "judicial" || request.package_id === agent.agent_id);
+          && request.package_id === target.packageId
+          && `${request.namespace}/${request.deployment}` === target.service;
       }) || null;
     }
 
@@ -2157,6 +2202,7 @@
       const agent = selectedAgent();
       const executive = agent?.role === "executive";
       const targetReady = Boolean(selectedDrillTarget());
+      elements.target.disabled = !targetReady || state.busy;
       const creatableCount = creatableServices().length;
       const rules = {
         inspection: executive,
@@ -2173,7 +2219,9 @@
             : button.dataset.action === "child_agent"
               ? "当前 Namespace 中的业务服务已经有带运维 SOP 的子 Agent"
             : button.dataset.action === "drill"
-              ? "创建子 Agent 后才能选择演练目标"
+              ? (agent?.role === "judicial" ? "评测 Agent 只复核报告，不发起故障演练" : "请先选择演练目标")
+            : button.dataset.action === "evaluation" && ["executive", "judicial"].includes(agent?.role)
+              ? (targetReady ? "所选子 Agent 的近期任务中没有可复评的演练报告" : "当前范围没有评测目标")
               : "请先在左侧选择适用的 Agent";
         } else {
           button.title = "";
@@ -2280,6 +2328,11 @@
         (hypothesis) => hypothesis.hypothesis_id === payload.selected_hypothesis_id
       ) || payload.hypotheses?.[0] || null;
       const facts = [];
+      if (payload.model_review) {
+        facts.push(["复核模型", payload.model_review.model],
+          ["模型调用耗时", `${(payload.model_review.duration_ms / 1000).toFixed(2)} 秒`]);
+        if (payload.model_review.completion_id) facts.push(["模型响应 ID", payload.model_review.completion_id]);
+      }
       if (task.kind === "drill") {
         facts.push(
           ["演练目标", `${request.namespace}/${request.deployment}`],
@@ -2495,6 +2548,97 @@
       }
     }
 
+    const alertDispatchLabels = {
+      pending: "等待分派", running: "执行中", completed: "已完成",
+      unrouted: "未匹配 SOP", failed: "执行失败"
+    };
+    let alertRequest = null;
+    let alertTimer = null;
+    let alertMarkup = null;
+    let alertQuery = "";
+
+    function alertCard(alert) {
+      const active = alert.status === "firing";
+      const time = value => escapeHtml(value && (formatTime(value) || value) || "—");
+      return `<article class="task-record">
+        <div class="task-record-head">
+          <strong class="task-record-title">${escapeHtml(alert.service || "未知服务")}</strong>
+          <span class="task-record-status ${active ? "failed" : ""}">${active ? "告警中" : "已恢复"}</span>
+        </div>
+        <div class="task-record-meta">${escapeHtml(alert.namespace)} · ${escapeHtml(alert.kind === "service_availability" ? "服务可用性" : alert.kind)}</div>
+        <p>${escapeHtml(alert.summary)}</p>
+        <div class="task-record-meta">首次发现：${time(alert.first_seen)} · 最近发现：${time(alert.last_seen)}</div>
+        ${alert.resolved_at ? `<div class="task-record-meta">恢复时间：${time(alert.resolved_at)}</div>` : ""}
+        <div class="task-record-meta">SOP 分派：${escapeHtml(alertDispatchLabels[alert.dispatch_status] || alert.dispatch_status)}</div>
+        ${alert.result ? `<div class="task-record-meta">处置子 Agent：${escapeHtml(alert.result.package_id)}</div>
+          <div class="task-record-meta">已执行步骤：${escapeHtml((alert.result.sop_steps_completed || []).join(" → ") || "—")}</div>
+          <p>${escapeHtml(alert.result.summary || "")}</p>` : ""}
+        ${alert.error ? `<p class="task-record-meta alert-error">${escapeHtml(alert.error)}</p>` : ""}
+      </article>`;
+    }
+
+    function alertMessage(text, bad = false) {
+      elements.alertStatus.textContent = text;
+      elements.alertStatus.classList.toggle("bad", bad);
+    }
+
+    async function refreshAlerts() {
+      if (elements.alertPanel.hidden || !state.context || alertRequest) return;
+      clearTimeout(alertTimer);
+      const controller = new AbortController();
+      alertRequest = controller;
+      elements.alertRefresh.disabled = true;
+      if (alertMarkup === null) alertMessage("正在读取告警…");
+      try {
+        const payload = await api(`/api/alerts?${alertQuery}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(payload.alerts)) throw new Error("响应缺少告警列表");
+        const markup = payload.alerts.map(alertCard).join("");
+        if (markup !== alertMarkup) elements.alertList.innerHTML = markup;
+        alertMarkup = markup;
+        alertMessage(payload.monitor_error ? `监控异常：${payload.monitor_error}`
+          : payload.scanned === false ? "等待后台首次采集，以下为已有记录。"
+          : payload.alerts.length ? `共 ${payload.alerts.length} 条告警记录` : "当前范围暂无告警。", Boolean(payload.monitor_error));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          alertMessage(`告警读取失败：${error.message}${alertMarkup ? "（显示上次读取的记录）" : ""}`, true);
+        }
+      } finally {
+        if (alertRequest === controller) {
+          alertRequest = null;
+          elements.alertRefresh.disabled = false;
+          alertTimer = setTimeout(refreshAlerts, 5000);
+        }
+      }
+    }
+
+    function resetAlerts() {
+      clearTimeout(alertTimer);
+      alertRequest?.abort();
+      alertRequest = null;
+      alertMarkup = null;
+      elements.alertList.replaceChildren();
+      const namespace = elements.namespace.value.trim() || "default";
+      alertQuery = query({ context: state.context, namespace });
+      elements.alertScope.textContent = state.context ? `${state.context} / ${namespace}` : "";
+      elements.alertRefresh.disabled = !state.context;
+      alertMessage(state.context ? "" : "请选择集群以查看告警。");
+      refreshAlerts();
+    }
+
+    function selectCenterTab(tab) {
+      const alerts = tab === elements.alertTab;
+      elements.taskPanel.hidden = alerts;
+      elements.alertPanel.hidden = !alerts;
+      elements.taskCount.hidden = alerts;
+      elements.centerDescription.textContent = alerts ? "服务端持续监控 · 每 5 秒刷新记录" : "受控操作与运行记录";
+      for (const item of [elements.taskTab, elements.alertTab]) {
+        item.setAttribute("aria-selected", String(tab === item));
+        item.tabIndex = tab === item ? 0 : -1;
+      }
+      resetAlerts();
+    }
+
     async function refreshServices() {
       const namespace = elements.namespace.value.trim() || "default";
       const servicePayload = await api(
@@ -2604,19 +2748,23 @@
       try {
         const body = taskBody(kind);
         setBusy(true);
-        show(`${labels[kind]}任务已发出, 正在等待 Agent 返回结果。`);
+        show(kind === "evaluation" ? "正在调用大模型复核调查证据，请等待评测结果…"
+          : `${labels[kind]}任务已发出, 正在等待 Agent 返回结果。`);
         const task = await api("/api/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body)
         });
         if (kind === "child_agent") preferredAgent = "legislative";
-        if (kind === "evaluation") preferredAgent = "judicial";
+        if (kind === "evaluation") {
+          if (!task.result?.evaluation?.model_review) throw new Error("后端未返回模型复核结果。请重启新版控制台后重试。");
+          preferredAgent = "judicial";
+        }
         await refreshWorkspace(preferredAgent);
         show(`${task.title}已完成, 结果已写入右侧任务记录。`);
       } catch (error) {
-        show(error.message, true);
         await refreshWorkspace(preferredAgent).catch(() => {});
+        show(error.message, true);
       } finally {
         setBusy(false);
       }
@@ -3002,6 +3150,7 @@
           `<option value="${escapeHtml(cluster.context)}">${escapeHtml(cluster.context)}${cluster.active ? " · current" : ""}</option>`
         ).join("");
         elements.cluster.value = state.context;
+        resetAlerts();
         elements.badge.textContent = `${state.context} / ${elements.namespace.value}`;
         await refreshWorkspace();
         show("集群工作台已就绪。");
@@ -3011,6 +3160,19 @@
       }
     }
 
+    const centerTabs = [elements.taskTab, elements.alertTab];
+    centerTabs.forEach(tab => {
+      tab.addEventListener("click", () => selectCenterTab(tab));
+      tab.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? centerTabs[0] : event.key === "End" ? centerTabs[1]
+          : centerTabs[1 - centerTabs.indexOf(tab)];
+        next.focus();
+        selectCenterTab(next);
+      });
+    });
+    elements.alertRefresh.addEventListener("click", refreshAlerts);
     elements.agents.addEventListener("click", (event) => {
       const button = event.target.closest("[data-agent-id]");
       if (button) selectAgent(button.dataset.agentId);
@@ -3035,6 +3197,7 @@
     });
     elements.cluster.addEventListener("change", async () => {
       state.context = elements.cluster.value;
+      resetAlerts();
       state.selectedAgentId = null;
       elements.connection.textContent = "检测中";
       elements.connection.classList.remove("failed");
@@ -3047,6 +3210,7 @@
       }
     });
     elements.namespace.addEventListener("change", async () => {
+      resetAlerts();
       show(`正在读取 ${elements.namespace.value}...`);
       try {
         await refreshWorkspace();

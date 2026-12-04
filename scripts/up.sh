@@ -310,6 +310,11 @@ restart_console() {
   exit 1
 }
 
+if [[ "${1:-}" == "--console-only" ]]; then
+  restart_console
+  exit 0
+fi
+
 require_commands
 ensure_docker
 ensure_cluster

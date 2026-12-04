@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -361,6 +361,17 @@ class AgentPackage(StrictModel):
         return self
 
 
+class EvidenceReview(StrictModel):
+    assessment: Literal["supported", "needs_review"]
+    explanation: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+
+class ModelReview(EvidenceReview):
+    model: str
+    completion_id: str | None = None
+    duration_ms: int = Field(ge=0)
+
+
 class EvaluationReport(StrictModel):
     """Independent evaluation result used by promotion policy."""
 
@@ -374,6 +385,7 @@ class EvaluationReport(StrictModel):
     evidence_ids: list[str] = Field(default_factory=list)
     generated_at: datetime = Field(default_factory=_utc_now)
     evaluator_version: str = Field(min_length=1)
+    model_review: ModelReview | None = None
 
     @model_validator(mode="after")
     def verdict_matches_reasons(self) -> Self:

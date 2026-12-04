@@ -14,6 +14,8 @@ from sreseed.adapters import (
     KubernetesExperimentExecutor,
     KubernetesObservationTools,
 )
+from sreseed.console.alert_center import AlertCenter
+from sreseed.console.alert_monitor import AVAILABILITY, HealthSnapshot, read_availability
 from sreseed.console.chat import (
     ChatResponder,
     ChatUnavailableError,
@@ -21,6 +23,7 @@ from sreseed.console.chat import (
     ToolChatResponse,
     TraceSink,
 )
+from sreseed.console.evaluation import review_evidence
 from sreseed.console.inspection import summarize_service
 from sreseed.console.models import (
     AgentMessage,
@@ -65,7 +68,6 @@ from sreseed.domain import (
     InspectionReport,
     InvestigationReport,
     PackageStage,
-    ResourceRef,
     ScenarioTruth,
     ServiceHealth,
     Severity,
@@ -105,6 +107,8 @@ class ConsoleService:
         tool_gateway: AgentToolGateway | None = None,
     ) -> None:
         self.registry = registry
+        self.alert_center = AlertCenter(self.registry)
+        self._alert_lock = Lock()
         self.context = context or load_settings().cluster.context
         self._chat_responder = chat_responder or DeepSeekChatResponder()
         self._tool_gateway = tool_gateway or AgentToolGateway(registry)
@@ -115,6 +119,14 @@ class ConsoleService:
         self._judicial = ActorContext(actor_id="sreseed-evaluator", plane=AuthorityPlane.JUDICIAL)
         self._human = ActorContext(actor_id="console-operator", plane=AuthorityPlane.HUMAN)
         self._schedule_lock = Lock()
+
+    def alert_scopes(self) -> set[tuple[str, str]]:
+        scopes = {(self.context, load_settings().cluster.demo_namespace)}
+        contexts = self._package_contexts()
+        for package in self.registry.list_packages():
+            context = contexts.get(package.package_id, self.context)
+            scopes.update((context, service.split("/", 1)[0]) for service in package.service_ids)
+        return scopes
 
     def list_clusters(self) -> list[ClusterView]:
         """List kubeconfig contexts without probing or mutating their clusters."""
@@ -230,7 +242,7 @@ class ConsoleService:
                 name="评测 Agent",
                 stage="control-plane",
                 status=verdict,
-                summary="按固定核心 SOP 和确定性 Oracle 给出独立评测结论。",
+                summary="立即评测和定时评测使用大模型复核调查证据, 并保留确定性 Oracle 的硬性结论。",
                 skill_ids=[EVALUATION_AGENT_SKILL.skill_id],
                 tool_ids=[tool.tool_id for tool in evaluation_tools],
                 cluster_context=selected_context,
@@ -477,6 +489,19 @@ class ConsoleService:
             return result.model_dump(mode="json")
 
         try:
+            system_prompt = self._chat_system_prompt(agent, package, gateway_tools)
+            if agent.role == "judicial":
+                roster = [
+                    f"- {service_id}: {child.package_id}"
+                    for child in self._dedicated_packages(selected_context)
+                    for service_id in child.service_ids
+                    if service_id.split("/", 1)[0] == tool_session.namespace
+                ]
+                system_prompt += (
+                    f"\n\n当前注册表中的子 Agent ({selected_context} / {tool_session.namespace}):\n"
+                    + ("\n".join(roster) or "无")
+                    + "\n注册不代表已有可复评的调查报告。"
+                )
             respond_with_tools = getattr(
                 self._chat_responder,
                 "respond_with_tools",
@@ -484,11 +509,7 @@ class ConsoleService:
             )
             if gateway_tools and callable(respond_with_tools):
                 completion = respond_with_tools(
-                    system_prompt=self._chat_system_prompt(
-                        agent,
-                        package,
-                        gateway_tools,
-                    ),
+                    system_prompt=system_prompt,
                     messages=model_messages,
                     tools=[tool.as_openai_tool() for tool in gateway_tools],
                     execute_tool=execute_tool,
@@ -496,11 +517,7 @@ class ConsoleService:
                 )
             else:
                 completion = self._chat_responder.respond(
-                    system_prompt=self._chat_system_prompt(
-                        agent,
-                        package,
-                        gateway_tools,
-                    ),
+                    system_prompt=system_prompt,
                     messages=model_messages,
                 )
             if isinstance(completion, ToolChatResponse):
@@ -572,7 +589,7 @@ class ConsoleService:
                     report_id=evaluation.report_id,
                     kind="evaluation",
                     package_id=evaluation.package_id,
-                    title=f"确定性评测 {evaluation.verdict.value}",
+                    title=f"{'模型复核评测' if evaluation.model_review else '确定性评测'} {evaluation.verdict.value}",
                     status=evaluation.verdict.value,
                     natural_language=evaluation_narrative(evaluation),
                     created_at=evaluation.generated_at,
@@ -690,26 +707,19 @@ class ConsoleService:
                         task_id=task_id,
                     )
                 )
-
-        if agent_id == "legislative":
-            children = {item.agent_id: item for item in agents.values() if item.role == "executive"}
-            for task in self._tasks_for_context(selected_context, limit=1000):
-                if task.get("kind") != TaskKind.DRILL.value:
-                    continue
+            elif task.get("kind") == TaskKind.DRILL.value:
                 package_id = str((task.get("request") or {}).get("package_id") or "")
-                child = children.get(package_id)
-                if child is None:
-                    continue
-                task_id = str(task.get("task_id") or "task")
-                created_at = self._task_timestamp(task)
+                child = agents.get(package_id)
                 messages.append(
                     AgentMessage(
                         message_id=f"{task_id}:parent-drill",
                         agent_id=agent_id,
                         sender="agent",
                         kind="drill",
-                        title="演练已交给子 Agent",
-                        body=parent_drill_narrative(task, child_name=child.name),
+                        title="演练结果",
+                        body=parent_drill_narrative(
+                            task, child_name=child.name if child is not None else package_id
+                        ),
                         status=str(task.get("status") or "unknown"),
                         created_at=created_at,
                         task_id=task_id,
@@ -789,6 +799,71 @@ class ConsoleService:
         except Exception as exc:
             raise ConsoleError(f"could not discover {namespace}: {exc}") from exc
         return [service.service_id for service in profile.services]
+
+    def monitor_alerts(self, context: str, namespace: str) -> None:
+        """Ingest live signals independently of child registration, then route pending alerts."""
+        with self._alert_lock:
+            snapshot = read_availability(context, namespace)
+            self._publish_snapshot(context, namespace, snapshot)
+            self.alert_center.dispatch_pending(context, self._investigate_alert)
+
+    def _publish_snapshot(self, context: str, namespace: str, snapshot: HealthSnapshot) -> None:
+        for service, summary in snapshot.symptoms.items():
+            self.alert_center.observe(context, namespace, service, AVAILABILITY, summary)
+        self.alert_center.resolve_missing(
+            context,
+            namespace,
+            {(s, AVAILABILITY) for s in snapshot.symptoms},
+            snapshot.observed_services,
+        )
+
+    def _investigate_alert(self, signal: dict[str, Any]) -> dict[str, Any] | None:
+        # A retry after saving the report but before acknowledging dispatch must
+        # reuse the same evidence, not run the SOP again against a later state.
+        report_id = f"investigation_{signal['alert_id']}"
+        stored = self.registry.get_report(report_id)
+        if stored and isinstance(stored[1], InvestigationReport):
+            report = stored[1]
+        else:
+            namespace = signal["namespace"]
+            service = signal["service"]
+            if "/" not in service:
+                service = f"{namespace}/{service}"
+            if service.partition("/")[0] != namespace:
+                return None
+            context = signal["context"]
+            package = next(
+                (
+                    candidate
+                    for candidate in self._dedicated_packages(context)
+                    if service in candidate.service_ids
+                    and any(skill.service_id == service for skill in candidate.operations_skills)
+                ),
+                None,
+            )
+            if package is None:
+                return None
+            alert = Alert(
+                alert_id=signal["alert_id"],
+                title=f"{service}: {signal['kind']}",
+                description=signal["summary"],
+                namespace=signal["namespace"],
+                service_id=service,
+                severity=Severity.WARNING,
+            )
+            report = (
+                RCAAgent(tools=KubernetesObservationTools(package, context=context))
+                .run(package=package, alert=alert)
+                .model_copy(update={"report_id": report_id})
+            )
+            self.registry.save_report(self._executive, report)
+        return {
+            "report_id": report.report_id,
+            "package_id": report.package_id,
+            "operations_skill_ids": report.operations_skill_ids,
+            "sop_steps_completed": report.sop_steps_completed,
+            "summary": investigation_narrative(report),
+        }
 
     def run_task(self, request: TaskRequest) -> TaskRecord:
         context = request.context or self.context
@@ -889,12 +964,26 @@ class ConsoleService:
         target_service = f"{request.namespace}/{request.deployment}"
         if target_service not in package.service_ids:
             raise ConsoleError(f"{target_service} is outside the child agent scope")
-        target = ResourceRef(
-            api_version="apps/v1",
-            kind="Deployment",
-            name=request.deployment,
-            namespace=request.namespace,
-        )
+        if package not in self._dedicated_packages(context) or not package.operations_skills:
+            raise ConsoleError("a drill requires the active service-scoped child and its SOP")
+        workload_refs = {
+            ref
+            for skill in package.operations_skills
+            if skill.service_id == target_service
+            for ref in skill.workload_refs
+        }
+        targets = [
+            ref
+            for ref in package.resource_scope
+            if ref.namespace == request.namespace
+            and ref.kind == "Deployment"
+            and ref.identity in workload_refs
+        ]
+        target = next((ref for ref in targets if ref.name == request.deployment), None)
+        if target is None:
+            if len(targets) != 1:
+                raise ConsoleError(f"no unambiguous Deployment bound to {target_service}")
+            target = targets[0]
         experiment = ExperimentSpec(
             system_id=package.system_id,
             hypothesis_claim_id="console_drill",
@@ -907,7 +996,7 @@ class ConsoleService:
                     parameters={"replicas": request.replicas},
                 )
             ],
-            expected_observations=[f"{request.deployment} reaches {request.replicas} replicas."],
+            expected_observations=[f"{target.name} reaches {request.replicas} replicas."],
             invariants=["Only the selected sandbox Deployment may change."],
             ttl_seconds=180,
             stop_conditions=["Stop if the sandbox label is missing."],
@@ -927,39 +1016,87 @@ class ConsoleService:
             )
         )
         executor = KubernetesExperimentExecutor(policy, context=context)
-        alert_service = next(
-            (service_id for service_id in package.service_ids if service_id != target_service),
-            target_service,
-        )
-        original_replicas = request.replicas
-        with executor.running(experiment) as applied:
-            original_replicas = next(iter(applied.before_replicas.values()), original_replicas)
-            executor.wait_for_replicas(
-                namespace=request.namespace,
-                deployment=request.deployment,
-                desired=request.replicas,
-            )
-            alert = Alert(
-                title=f"Drill alert for {request.deployment}",
-                description="A sandbox deployment was scaled by a console drill.",
-                severity=Severity.CRITICAL,
-                namespace=request.namespace,
-                service_id=alert_service,
-            )
-            investigation = RCAAgent(
-                tools=KubernetesObservationTools(package, context=context)
-            ).run(package=package, alert=alert)
-        executor.wait_for_replicas(
-            namespace=request.namespace,
-            deployment=request.deployment,
-            desired=original_replicas,
-        )
-        self.registry.save_report(self._executive, investigation)
+        # Keep scans ordered with the experiment and recovery. No older healthy
+        # snapshot can close the episode while its SOP is collecting evidence.
+        with self._alert_lock:
+            original_replicas: int | None = None
+            investigation: InvestigationReport | None = None
+            experiment_start = datetime.now(UTC)
+            existing_episode = False
+            try:
+                with executor.running(experiment) as applied:
+                    original_replicas = applied.before_replicas[
+                        f"{request.namespace}/{target.name}"
+                    ]
+                    executor.wait_for_replicas(
+                        namespace=request.namespace,
+                        deployment=target.name,
+                        desired=request.replicas,
+                    )
+                    snapshot = read_availability(context, request.namespace)
+                    summary = snapshot.symptoms.get(target_service)
+                    if summary is None:
+                        if target_service not in snapshot.observed_services:
+                            raise ConsoleError(f"no availability observation for {target_service}")
+                        if request.replicas == 0:
+                            raise ConsoleError(
+                                f"no availability anomaly observed for {target_service}"
+                            )
+                        self.alert_center.resolve_missing(
+                            context, request.namespace, set(), {target_service}
+                        )
+                    else:
+                        signal = self.alert_center.observe(
+                            context, request.namespace, target_service, AVAILABILITY, summary
+                        )
+                        existing_episode = (
+                            self._parse_timestamp(signal["first_seen"]) < experiment_start
+                        )
+                        self.alert_center.dispatch_pending(context, self._investigate_alert)
+                        stored = self.registry.get_report(f"investigation_{signal['alert_id']}")
+                        if stored is None or not isinstance(stored[1], InvestigationReport):
+                            raise ConsoleError(
+                                "the availability alert did not produce an investigation"
+                            )
+                        investigation = stored[1]
+            finally:
+                if original_replicas is not None:
+                    executor.wait_for_replicas(
+                        namespace=request.namespace,
+                        deployment=target.name,
+                        desired=original_replicas,
+                    )
+            # Only real recovery observations clear an incident. A scale restore
+            # alone says nothing about endpoint readiness or a pre-existing outage.
+            recovery_error = None
+            try:
+                after = read_availability(context, request.namespace)
+            except Exception as exc:
+                # Restoration already succeeded. Leave the alert firing until the
+                # next successful scan, without discarding the independent grade.
+                recovery_error = str(exc)
+            else:
+                self.alert_center.resolve_missing(
+                    context,
+                    request.namespace,
+                    {(target_service, AVAILABILITY)} if target_service in after.symptoms else set(),
+                    {target_service} & after.observed_services,
+                )
         result: dict[str, Any] = {
             "experiment_id": experiment.experiment_id,
             "restored_replicas": original_replicas,
-            "investigation": investigation.model_dump(mode="json"),
         }
+        if recovery_error is not None:
+            result["recovery_observation_error"] = recovery_error
+        if investigation is None:
+            result["note"] = "未观测到可用性异常, 未触发告警或调查。"
+            return result
+        result["alert_id"] = investigation.alert_id
+        result["investigation"] = investigation.model_dump(mode="json")
+        if existing_episode:
+            result["preexisting_alert"] = True
+            result["note"] = "此告警在演练前已存在。沿用原调查, 不使用本次演练真值评分。"
+            return result
         if request.replicas != 0:
             result["note"] = (
                 "副本数不是 0。当前确定性 Oracle 不把这次演练判成已验证故障。"
@@ -1083,6 +1220,7 @@ class ConsoleService:
                 minimum_confidence=request.minimum_confidence,
             ),
         )
+        evaluation = review_evidence(evaluation, stored[1])
         self.registry.save_evaluation(self._judicial, evaluation)
         return {"evaluation": evaluation.model_dump(mode="json")}
 
@@ -1375,6 +1513,8 @@ class ConsoleService:
                 continue
             if request.get("replicas") != 0 or not investigation.get("report_id"):
                 continue
+            if (task.get("result") or {}).get("preexisting_alert"):
+                continue
             return task
         return None
 
@@ -1636,7 +1776,11 @@ class ConsoleService:
     @staticmethod
     def _task_agent_id(task: dict[str, Any]) -> str | None:
         kind = task.get("kind")
-        if kind in {TaskKind.CHILD_AGENT.value, TaskKind.SERVICE_DISCOVERY.value}:
+        if kind in {
+            TaskKind.CHILD_AGENT.value,
+            TaskKind.SERVICE_DISCOVERY.value,
+            TaskKind.DRILL.value,
+        }:
             return "legislative"
         if kind == TaskKind.EVALUATION.value:
             return "judicial"
@@ -1680,9 +1824,7 @@ class ConsoleService:
             TaskKind.INSPECTION: "定时巡检" if request.scheduled else "手动巡检",
             TaskKind.DRILL: "故障演练",
             TaskKind.CHILD_AGENT: "创建子 Agent",
-            TaskKind.SERVICE_DISCOVERY: (
-                "定时感知服务" if request.scheduled else "感知服务"
-            ),
+            TaskKind.SERVICE_DISCOVERY: ("定时感知服务" if request.scheduled else "感知服务"),
             TaskKind.EVALUATION: "定时评测" if request.scheduled else "手动评测",
         }
         return titles[request.kind]

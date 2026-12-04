@@ -103,8 +103,16 @@ class DeepSeekChatResponder:
         system_prompt: str,
         messages: Sequence[dict[str, Any]],
     ) -> str:
-        message = self._complete([{"role": "system", "content": system_prompt}, *messages])
+        message, _, _ = self._complete([{"role": "system", "content": system_prompt}, *messages])
         return self._message_content(message)
+
+    def respond_json(self, *, system_prompt: str, content: str) -> tuple[str, str, str | None]:
+        """Return JSON-mode output together with model and provider completion ID."""
+        message, model, completion_id = self._complete(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": content}],
+            json_response=True,
+        )
+        return self._message_content(message), model, completion_id
 
     def respond_with_tools(
         self,
@@ -135,7 +143,7 @@ class DeepSeekChatResponder:
                 ),
             )
             model_started = perf_counter()
-            message = self._complete(conversation, tools=tools)
+            message, _, _ = self._complete(conversation, tools=tools)
             model_duration_ms = _elapsed_ms(model_started)
             tool_calls = message.get("tool_calls")
             if not tool_calls:
@@ -293,7 +301,8 @@ class DeepSeekChatResponder:
         messages: Sequence[dict[str, Any]],
         *,
         tools: Sequence[dict[str, Any]] = (),
-    ) -> dict[str, Any]:
+        json_response: bool = False,
+    ) -> tuple[dict[str, Any], str, str | None]:
         settings = load_settings().llm
         api_key = resolve_llm_api_key()
         if not api_key:
@@ -311,6 +320,8 @@ class DeepSeekChatResponder:
         if tools:
             request_payload["tools"] = list(tools)
             request_payload["tool_choice"] = "auto"
+        if json_response:
+            request_payload["response_format"] = {"type": "json_object"}
         body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
         request = Request(
             endpoint,
@@ -338,7 +349,7 @@ class DeepSeekChatResponder:
             raise ChatUnavailableError("模型响应缺少对话内容") from exc
         if not isinstance(message, dict):
             raise ChatUnavailableError("模型响应缺少对话内容")
-        return message
+        return message, str(payload.get("model") or settings.model), payload.get("id")
 
     @staticmethod
     def _message_content(message: dict[str, Any]) -> str:

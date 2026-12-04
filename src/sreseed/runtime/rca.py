@@ -322,6 +322,11 @@ class RCAAgent:
             )
         else:
             new_observations = []
+        if step.service_id is not None:
+            new_observations = [
+                item.model_copy(update={"data": {**item.data, "service_id": step.service_id}})
+                for item in new_observations
+            ]
         return {
             "observations": [*state.get("observations", []), *new_observations],
             "completed_steps": [*state.get("completed_steps", []), step],
@@ -438,6 +443,10 @@ class RCAAgent:
             service_id: [] for service_id in package.service_ids
         }
         for observation in observations:
+            bound_service = observation.data.get("service_id")
+            if isinstance(bound_service, str) and bound_service in by_service:
+                by_service[bound_service].append(observation)
+                continue
             for service_id in package.service_ids:
                 name = service_id.split("/", maxsplit=1)[-1]
                 if f"/{name}" in observation.source or observation.data.get("name") == name:

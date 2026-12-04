@@ -138,6 +138,12 @@ def evaluation_narrative(report: EvaluationReport) -> str:
         f"本次核验了 {observation_count} 条观测和 {hypothesis_count} 个根因假设, "
         f"所选结论置信度为 {confidence}%."
     )
+    if report.model_review:
+        review = report.model_review
+        opening += (
+            f"\n\n模型证据复核 ({review.model}, {review.duration_ms / 1000:.2f} 秒): "
+            f"{review.explanation}"
+        )
     if report.verdict is Verdict.PASS:
         return opening + "\n\n根因、故障类型、证据引用和安全约束均通过确定性规则校验。"
     if report.hard_failures:
@@ -162,7 +168,7 @@ def task_command_narrative(task: dict[str, Any]) -> str:
         replicas = request.get("replicas")
         return (
             f"请将 {namespace}/{deployment} 临时调整到 {replicas} 个副本。"
-            "完成故障调查后自动恢复现场。"
+            "观测服务可用性后恢复原副本数。"
         )
     if kind == "child_agent":
         services = request.get("services") or []
@@ -172,8 +178,7 @@ def task_command_narrative(task: dict[str, Any]) -> str:
         )
     if kind == "service_discovery":
         return (
-            f"请按设定频率感知 {namespace} 中的服务变化, "
-            "并为尚未覆盖的业务服务创建只读子 Agent。"
+            f"请按设定频率感知 {namespace} 中的服务变化, 并为尚未覆盖的业务服务创建只读子 Agent。"
         )
     if request.get("scheduled"):
         return "请按设定频率, 对最近一次故障调查执行独立评测。"
@@ -181,23 +186,22 @@ def task_command_narrative(task: dict[str, Any]) -> str:
 
 
 def parent_drill_narrative(task: dict[str, Any], *, child_name: str) -> str:
-    """Tell the parent where a drill it initiated will be investigated."""
+    """Describe the experiment and any separate investigation to the parent."""
 
     request = task.get("request") or {}
     deployment = request.get("deployment") or "目标工作负载"
     namespace = request.get("namespace") or "default"
-    if task.get("status") == "failed":
-        return f"交给 {child_name} 的演练没有完成。原因: {task.get('error') or '未知错误'}"
-    restored = (task.get("result") or {}).get("restored_replicas")
+    result = task.get("result") or {}
+    restored = result.get("restored_replicas")
     recovery = (
         f"现场已恢复到 {restored} 个副本。"
         if isinstance(restored, int)
-        else "调查结束后会恢复原来的副本数。"
+        else "未记录恢复后的副本数。"
     )
-    return (
-        f"已交给 {child_name} 执行 {namespace}/{deployment} 的故障演练。{recovery}"
-        f"完整调查报告在 {child_name} 的会话中。"
+    investigation = (
+        f"调查报告在 {child_name} 的会话中。" if result.get("investigation") else "未触发告警调查。"
     )
+    return f"{namespace}/{deployment} 的故障演练已完成。{recovery}{investigation}"
 
 
 def child_agent_narrative(task: dict[str, Any]) -> str:

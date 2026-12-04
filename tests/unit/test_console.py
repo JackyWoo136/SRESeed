@@ -68,10 +68,7 @@ def test_console_pages_expose_task_controls(tmp_path: Path) -> None:
     assert 'id="conversation-history"' in page.text
     assert 'class="conversation-rail"' in page.text
     assert 'class="chat-workspace"' in page.text
-    assert (
-        page.text.index('class="conversation-rail"')
-        < page.text.index('class="chat-workspace"')
-    )
+    assert page.text.index('class="conversation-rail"') < page.text.index('class="chat-workspace"')
     assert "function conversationGroupLabel" in page.text
     assert "state.conversations[0]?.conversation_id" not in page.text
     assert "function renderMarkdown" in page.text
@@ -500,9 +497,7 @@ def test_parent_schedule_runs_service_discovery(
         )
     )
     assert schedule.task_kind.value == "service_discovery"
-    stored = schedule.model_copy(
-        update={"next_run_at": datetime.now(UTC) - timedelta(minutes=1)}
-    )
+    stored = schedule.model_copy(update={"next_run_at": datetime.now(UTC) - timedelta(minutes=1)})
     service.registry.save_agent_schedule(stored.model_dump(mode="json"))
 
     assert service.run_due_schedules() == ["succeeded"]
@@ -558,7 +553,18 @@ def test_child_schedule_runs_read_only_inspection(
     assert task["request"]["scheduled"] is True
 
 
-def test_due_evaluation_replays_latest_scaled_drill(tmp_path: Path) -> None:
+def test_due_evaluation_replays_latest_scaled_drill(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+
+    def model_review(self, *, system_prompt, content):
+        calls.append(json.loads(content)["report_id"])
+        return (
+            '{"assessment":"supported","explanation":"obs_scale supports zero replicas."}',
+            "test",
+            "reply-test",
+        )
+
+    monkeypatch.setattr("sreseed.console.chat.DeepSeekChatResponder.respond_json", model_review)
     service = _service(tmp_path)
     package = AgentPackage(
         package_id="pkg_payment",
@@ -631,6 +637,8 @@ def test_due_evaluation_replays_latest_scaled_drill(tmp_path: Path) -> None:
     tasks = service.list_tasks(limit=10, context="kind-test")
     assert tasks[0]["title"] == "定时评测"
     assert tasks[0]["status"] == "succeeded"
+    assert calls == [report.report_id]
+    assert tasks[0]["result"]["evaluation"]["model_review"]["completion_id"] == "reply-test"
 
 
 def test_schedule_modes_compute_timezone_aware_next_runs() -> None:
