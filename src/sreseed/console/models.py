@@ -31,6 +31,7 @@ class TaskKind(StrEnum):
 
 
 class TaskStatus(StrEnum):
+    RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
 

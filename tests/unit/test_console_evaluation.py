@@ -1,4 +1,5 @@
 import json
+import time
 from io import BytesIO
 from urllib.error import URLError
 
@@ -87,6 +88,15 @@ def test_evaluate_button_posts_to_model_and_waits_for_valid_response(
             "expected_fault_type": "scale",
         },
     )
+    assert response.status_code == 200
+    task = response.json()
+    assert task["status"] == "running"
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and task["status"] == "running":
+        time.sleep(0.02)
+        task = next(
+            item for item in client.get("/api/tasks").json() if item["task_id"] == task["task_id"]
+        )
     assert len(requests) == 1
     assert requests[0].method == "POST"
     payload = json.loads(requests[0].data)
@@ -94,12 +104,10 @@ def test_evaluate_button_posts_to_model_and_waits_for_valid_response(
     prompt = payload["messages"][-1]["content"]
     assert obs.observation_id in prompt and "private-raw-log" not in prompt
     if expected is None:
-        assert response.status_code == 400
-        assert service.list_tasks()[0]["status"] == "failed"
+        assert task["status"] == "failed"
         assert not service.registry.list_evaluations()
     else:
-        assert response.status_code == 200
-        result = response.json()["result"]["evaluation"]
+        result = task["result"]["evaluation"]
         assert result["verdict"] == expected
         assert result["model_review"]["completion_id"] == "completion-1"
         stored = client.get("/api/reports/" + result["report_id"]).json()

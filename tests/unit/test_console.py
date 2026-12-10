@@ -1,8 +1,10 @@
 import json
 import sqlite3
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -101,10 +103,39 @@ def test_task_validation_does_not_touch_the_cluster(tmp_path: Path) -> None:
     with TestClient(create_app(_service(tmp_path))) as client:
         response = client.post("/api/tasks", json={"kind": TaskKind.INSPECTION.value})
 
-        assert response.status_code == 400
-        assert "child agent" in response.json()["detail"]
-        tasks = client.get("/api/tasks").json()
-        assert tasks[0]["status"] == "failed"
+        assert response.status_code == 200
+        task = response.json()
+        assert task["status"] == "running"
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and task["status"] == "running":
+            time.sleep(0.02)
+            task = client.get("/api/tasks").json()[0]
+        assert task["status"] == "failed"
+        assert "child agent" in task["error"]
+
+
+def test_started_task_stays_visible_until_the_agent_finishes(tmp_path: Path, monkeypatch) -> None:
+    service = _service(tmp_path)
+    started, release = Event(), Event()
+
+    def dispatch(request: TaskRequest, context: str) -> dict[str, str]:
+        del request, context
+        started.set()
+        assert release.wait(3)
+        return {"ok": True}
+
+    monkeypatch.setattr(service, "_dispatch", dispatch)
+    record = service.start_task(TaskRequest(kind=TaskKind.INSPECTION, package_id="pkg"))
+    assert started.wait(1)
+    assert service.list_tasks()[0]["status"] == "running"
+    release.set()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and service.list_tasks()[0]["status"] == "running":
+        time.sleep(0.02)
+    finished = service.list_tasks()[0]
+    assert finished["task_id"] == record.task_id
+    assert finished["status"] == "succeeded"
+    assert finished["result"] == {"ok": True}
 
 
 def test_report_round_trip_and_service_summary(tmp_path: Path) -> None:

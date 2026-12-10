@@ -78,7 +78,10 @@ def inspection_narrative(report: InspectionReport) -> str:
         details.append(
             f"{finding.service_id}: {conclusion}" + (" " + " ".join(evidence) if evidence else "")
         )
-    return opening + "\n\n" + "\n".join(f"• {item}" for item in details)
+    narrative = opening + "\n\n" + "\n".join(f"• {item}" for item in details)
+    if report.summary.strip():
+        narrative += f"\n\n模型判断:\n{report.summary.strip()}"
+    return narrative
 
 
 def investigation_narrative(report: InvestigationReport) -> str:
@@ -201,12 +204,27 @@ def parent_drill_narrative(task: dict[str, Any], *, child_name: str) -> str:
     investigation = (
         f"调查报告在 {child_name} 的会话中。" if result.get("investigation") else "未触发告警调查。"
     )
-    return f"{namespace}/{deployment} 的故障演练已完成。{recovery}{investigation}"
+    decisions = result.get("model_decisions") or []
+    model_note = (
+        f"子 Agent 通过大模型完成了 {len(decisions)} 次调查决策。"
+        if decisions
+        else (f"模型判断: {result['model_rationale']}" if result.get("model_rationale") else "")
+    )
+    return f"{namespace}/{deployment} 的故障演练已完成。{recovery}{investigation}{model_note}"
 
 
 def child_agent_narrative(task: dict[str, Any]) -> str:
     """Describe a generated child package without dumping its manifest."""
 
+    result = task.get("result") or {}
+    text = _child_agent_body(task)
+    rationale = result.get("model_rationale")
+    if rationale:
+        text += f"\n\n模型判断: {rationale}"
+    return text
+
+
+def _child_agent_body(task: dict[str, Any]) -> str:
     result = task.get("result") or {}
     packages = list(result.get("packages") or [])
     if not packages and result.get("package"):

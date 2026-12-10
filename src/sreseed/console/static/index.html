@@ -898,6 +898,7 @@
       font-size: 10px;
     }
     .task-record-status.failed { color: var(--danger); }
+    .task-record-status.running { color: #b26b00; }
     .task-record-meta {
       margin-top: 5px;
       color: var(--muted);
@@ -1577,6 +1578,7 @@
       healthy: "运行正常",
       degraded: "发现异常",
       succeeded: "已完成",
+      running: "执行中",
       failed: "未完成",
       candidate: "候选阶段",
       shadow: "影子阶段",
@@ -2419,11 +2421,12 @@
                    : ""}>
           <div class="task-record-head">
             <span class="task-record-title">${escapeHtml(task.title)}</span>
-            <span class="task-record-status ${task.status === "failed" ? "failed" : ""}">
+            <span class="task-record-status ${task.status === "failed" ? "failed" : task.status === "running" ? "running" : ""}">
               ${escapeHtml(statusNames[task.status] || task.status)}
             </span>
           </div>
           <div class="task-record-meta">${escapeHtml(taskRecordDetail(task))}</div>
+          ${task.error ? `<div class="task-record-meta">${escapeHtml(task.error)}</div>` : ""}
           <div class="task-record-meta task-record-footer">
             <span>${escapeHtml(formatTime(task.created_at))}</span>
             ${reportId ? '<span class="task-record-link" aria-hidden="true">查看报告 →</span>' : ""}
@@ -2737,6 +2740,23 @@
       };
     }
 
+    async function refreshTaskRecords() {
+      if (!state.context) return;
+      state.tasks = await api(`/api/tasks?${query({ context: state.context })}&limit=200`);
+      renderTaskRecords();
+      renderActions();
+    }
+
+    async function waitForTask(taskId, agentId) {
+      for (let attempt = 0; attempt < 300; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await refreshWorkspace(agentId);
+        const current = state.tasks.find((item) => item.task_id === taskId);
+        if (current && current.status !== "running") return;
+      }
+      throw new Error("任务仍在执行，请稍后查看任务记录。");
+    }
+
     async function runAction(kind) {
       const labels = {
         inspection: "巡检",
@@ -2748,20 +2768,24 @@
       try {
         const body = taskBody(kind);
         setBusy(true);
-        show(kind === "evaluation" ? "正在调用大模型复核调查证据，请等待评测结果…"
-          : `${labels[kind]}任务已发出, 正在等待 Agent 返回结果。`);
+        show(kind === "evaluation"
+          ? "评测任务已开始，正在调用大模型复核证据。"
+          : "任务已开始，正在调用大模型执行。");
         const task = await api("/api/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body)
         });
         if (kind === "child_agent") preferredAgent = "legislative";
-        if (kind === "evaluation") {
-          if (!task.result?.evaluation?.model_review) throw new Error("后端未返回模型复核结果。请重启新版控制台后重试。");
-          preferredAgent = "judicial";
-        }
+        if (kind === "evaluation") preferredAgent = "judicial";
         await refreshWorkspace(preferredAgent);
-        show(`${task.title}已完成, 结果已写入右侧任务记录。`);
+        if (task.status === "running") await waitForTask(task.task_id, preferredAgent);
+        const current = state.tasks.find((item) => item.task_id === task.task_id);
+        if (current?.status === "failed") throw new Error(current.error || "任务执行失败");
+        if (kind === "evaluation" && !current?.result?.evaluation?.model_review) {
+          throw new Error("后端未返回模型复核结果。请重启新版控制台后重试。");
+        }
+        show(`${current?.title || labels[kind]}已完成，结果已写入右侧任务记录。`);
       } catch (error) {
         await refreshWorkspace(preferredAgent).catch(() => {});
         show(error.message, true);
@@ -3302,6 +3326,9 @@
     });
     state.scheduleTimer = setInterval(() => {
       watchSchedule();
+      if (state.tasks.some((task) => task.status === "running")) {
+        refreshTaskRecords().catch(() => {});
+      }
     }, 5000);
     document.querySelectorAll("[data-action]").forEach((button) => {
       button.addEventListener("click", () => runAction(button.dataset.action));

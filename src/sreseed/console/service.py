@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any, cast
 
 from kubernetes import config as kubernetes_config
@@ -54,6 +55,14 @@ from sreseed.console.narratives import (
     task_command_narrative,
 )
 from sreseed.console.scheduling import canonical_cron_expression, next_cron_run
+from sreseed.console.task_agent import (
+    DISCOVERY_SYSTEM,
+    DRILL_NOTE_SYSTEM,
+    INSPECTION_SYSTEM,
+    PARENT_SYSTEM,
+    ModelInvestigationPlanner,
+    parse_model_json,
+)
 from sreseed.control_plane import validate_knowledge_proposals
 from sreseed.domain import (
     EVALUATION_AGENT_SKILL,
@@ -670,7 +679,10 @@ class ConsoleService:
                         task_id=task_id,
                     )
                 )
-            elif task.get("kind") == TaskKind.CHILD_AGENT.value:
+                continue
+            if task.get("status") != TaskStatus.SUCCEEDED.value:
+                continue
+            if task.get("kind") == TaskKind.CHILD_AGENT.value:
                 messages.append(
                     AgentMessage(
                         message_id=f"{task_id}:result",
@@ -700,6 +712,11 @@ class ConsoleService:
                             else (
                                 f"已感知 {len(result.get('services') or [])} 个业务服务, "
                                 "没有发现尚未覆盖的新服务。"
+                                + (
+                                    f"\n\n模型判断: {result['model_rationale']}"
+                                    if result.get("model_rationale")
+                                    else ""
+                                )
                             )
                         ),
                         status="succeeded",
@@ -822,6 +839,7 @@ class ConsoleService:
         # reuse the same evidence, not run the SOP again against a later state.
         report_id = f"investigation_{signal['alert_id']}"
         stored = self.registry.get_report(report_id)
+        decisions: list[str] = []
         if stored and isinstance(stored[1], InvestigationReport):
             report = stored[1]
         else:
@@ -851,11 +869,18 @@ class ConsoleService:
                 service_id=service,
                 severity=Severity.WARNING,
             )
+            planner = ModelInvestigationPlanner(self._chat_responder)
             report = (
-                RCAAgent(tools=KubernetesObservationTools(package, context=context))
+                RCAAgent(
+                    tools=KubernetesObservationTools(package, context=context),
+                    planner=planner,
+                )
                 .run(package=package, alert=alert)
                 .model_copy(update={"report_id": report_id})
             )
+            if not planner.decisions:
+                raise ConsoleError("子 Agent 没有调用大模型")
+            decisions = planner.decisions
             self.registry.save_report(self._executive, report)
         return {
             "report_id": report.report_id,
@@ -863,34 +888,64 @@ class ConsoleService:
             "operations_skill_ids": report.operations_skill_ids,
             "sop_steps_completed": report.sop_steps_completed,
             "summary": investigation_narrative(report),
+            "model_decisions": decisions,
         }
 
+    def start_task(self, request: TaskRequest) -> TaskRecord:
+        """Persist the task immediately, then let its agent continue in the background."""
+
+        record = self._begin_task(request)
+        Thread(
+            target=self._finish_task,
+            args=(record,),
+            kwargs={"raise_error": False},
+            daemon=True,
+        ).start()
+        return record
+
     def run_task(self, request: TaskRequest) -> TaskRecord:
-        context = request.context or self.context
-        started_at = datetime.now(UTC)
-        try:
-            result = self._dispatch(request, context)
-            record = TaskRecord(
-                kind=request.kind,
-                status=TaskStatus.SUCCEEDED,
-                title=self._title(request),
-                request=request.model_dump(mode="json"),
-                result=result,
-                created_at=started_at,
-            )
-        except Exception as exc:
-            record = TaskRecord(
-                kind=request.kind,
-                status=TaskStatus.FAILED,
-                title=self._title(request),
-                request=request.model_dump(mode="json"),
-                error=str(exc),
-                created_at=started_at,
-            )
-            self.registry.save_task(self._human, record)
-            raise ConsoleError(str(exc)) from exc
+        record = self._begin_task(request)
+        return self._finish_task(record, raise_error=True)
+
+    def _begin_task(self, request: TaskRequest) -> TaskRecord:
+        record = TaskRecord(
+            kind=request.kind,
+            status=TaskStatus.RUNNING,
+            title=self._title(request),
+            request=request.model_dump(mode="json"),
+            created_at=datetime.now(UTC),
+        )
         self.registry.save_task(self._human, record)
         return record
+
+    def _finish_task(self, record: TaskRecord, *, raise_error: bool) -> TaskRecord:
+        request = TaskRequest.model_validate(record.request)
+        try:
+            result = self._dispatch(request, request.context or self.context)
+            record = record.model_copy(
+                update={"status": TaskStatus.SUCCEEDED, "result": result, "error": None}
+            )
+        except Exception as exc:
+            record = record.model_copy(update={"status": TaskStatus.FAILED, "error": str(exc)})
+            self.registry.save_task(self._human, record)
+            if raise_error:
+                raise ConsoleError(str(exc)) from exc
+            return record
+        self.registry.save_task(self._human, record)
+        return record
+
+    def _ask_model(self, *, system_prompt: str, content: str) -> str:
+        try:
+            text = self._chat_responder.respond(
+                system_prompt=system_prompt,
+                messages=[{"role": "user", "content": content}],
+            )
+        except ChatUnavailableError as exc:
+            raise ConsoleError(str(exc)) from exc
+        answer = str(text).strip()
+        if not answer:
+            raise ConsoleError("模型返回了空结果")
+        return answer
 
     def promote(self, request: PromotionRequest) -> dict[str, Any]:
         stage = PackageStage(request.to_stage)
@@ -939,13 +994,18 @@ class ConsoleService:
             findings.append(summarize_service(service_id, scoped))
         if not findings:
             raise ConsoleError(f"package has no services in namespace {request.namespace}")
-        degraded = [
-            item.service_id for item in findings if item.status is not ServiceHealth.HEALTHY
-        ]
-        summary = (
-            "巡检发现异常: " + ", ".join(degraded)
-            if degraded
-            else f"巡检通过: {len(findings)} 个服务状态正常。"
+        summary = self._ask_model(
+            system_prompt=INSPECTION_SYSTEM,
+            content=json.dumps(
+                {
+                    "namespace": request.namespace,
+                    "findings": [item.model_dump(mode="json") for item in findings],
+                    "observations": [
+                        {"source": item.source, "summary": item.summary} for item in observations
+                    ],
+                },
+                ensure_ascii=False,
+            ),
         )
         report = InspectionReport(
             package_id=package.package_id,
@@ -1089,8 +1149,36 @@ class ConsoleService:
         if recovery_error is not None:
             result["recovery_observation_error"] = recovery_error
         if investigation is None:
+            result["model_rationale"] = self._ask_model(
+                system_prompt=DRILL_NOTE_SYSTEM,
+                content=json.dumps(
+                    {"service": target_service, "observation": "no availability anomaly"},
+                    ensure_ascii=False,
+                ),
+            )
             result["note"] = "未观测到可用性异常, 未触发告警或调查。"
             return result
+        decisions = next(
+            (
+                (item.get("result") or {}).get("model_decisions")
+                for item in self.alert_center.list_alerts(context, request.namespace)
+                if item["alert_id"] == investigation.alert_id
+            ),
+            None,
+        )
+        if decisions:
+            result["model_decisions"] = decisions
+        else:
+            result["model_rationale"] = self._ask_model(
+                system_prompt=DRILL_NOTE_SYSTEM,
+                content=json.dumps(
+                    {
+                        "service": target_service,
+                        "summary": investigation_narrative(investigation),
+                    },
+                    ensure_ascii=False,
+                ),
+            )
         result["alert_id"] = investigation.alert_id
         result["investigation"] = investigation.model_dump(mode="json")
         if existing_episode:
@@ -1148,6 +1236,36 @@ class ConsoleService:
         services = [service for service in requested_services if service not in covered_services]
         if not services:
             raise ConsoleError("all requested services already have a dedicated child agent")
+        decision = parse_model_json(
+            self._ask_model(
+                system_prompt=PARENT_SYSTEM,
+                content=json.dumps(
+                    {
+                        "candidates": services,
+                        "namespace": request.namespace,
+                        "workloads": [
+                            {
+                                "service_id": service.service_id,
+                                "workloads": [item.identity for item in service.workloads],
+                            }
+                            for service in discovered.services
+                            if service.service_id in services
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        selected = decision.get("services")
+        rationale = str(decision.get("rationale") or "").strip()
+        if (
+            not rationale
+            or not isinstance(selected, list)
+            or not selected
+            or any(item not in services for item in selected)
+        ):
+            raise ConsoleError("模型没有给出有效的子 Agent 创建决定")
+        services = [service for service in services if service in set(selected)]
 
         claims = derive_baseline_claims(discovered)
         validate_knowledge_proposals(discovered, claims, [])
@@ -1167,7 +1285,7 @@ class ConsoleService:
             )
             self.registry.save_candidate(self._legislative, package)
             packages.append(package.model_dump(mode="json"))
-        return {"package": packages[0], "packages": packages}
+        return {"package": packages[0], "packages": packages, "model_rationale": rationale}
 
     def _sense_services(self, request: TaskRequest, context: str) -> dict[str, Any]:
         profile = KubernetesDiscoveryAdapter(context=context).discover(
@@ -1187,18 +1305,26 @@ class ConsoleService:
             "new_services": new_services,
             "packages": [],
         }
-        if new_services:
-            created = self._create_child(
-                request.model_copy(
-                    update={
-                        "kind": TaskKind.CHILD_AGENT,
-                        "services": new_services,
-                    }
+        if not new_services:
+            result["model_rationale"] = self._ask_model(
+                system_prompt=DISCOVERY_SYSTEM,
+                content=json.dumps(
+                    {"services": services, "covered": sorted(covered)},
+                    ensure_ascii=False,
                 ),
-                context,
-                profile=profile,
             )
-            result.update(created)
+            return result
+        created = self._create_child(
+            request.model_copy(
+                update={
+                    "kind": TaskKind.CHILD_AGENT,
+                    "services": new_services,
+                }
+            ),
+            context,
+            profile=profile,
+        )
+        result.update(created)
         return result
 
     def _evaluate(self, request: TaskRequest) -> dict[str, Any]:

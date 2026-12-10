@@ -352,7 +352,7 @@ def create_app(service: ConsoleService) -> FastAPI:
 
     @app.post("/api/tasks")
     def create_task(request: TaskRequest) -> Any:
-        return service.run_task(request).model_dump(mode="json")
+        return service.start_task(request).model_dump(mode="json")
 
     @app.post("/api/promotions")
     def promote(request: PromotionRequest) -> Any:

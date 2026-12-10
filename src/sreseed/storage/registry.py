@@ -687,6 +687,11 @@ class SQLiteRegistry:
                 """
                 INSERT INTO tasks (task_id, kind, status, created_at, payload)
                 VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    kind = excluded.kind,
+                    status = excluded.status,
+                    created_at = excluded.created_at,
+                    payload = excluded.payload
                 """,
                 (
                     str(payload["task_id"]),

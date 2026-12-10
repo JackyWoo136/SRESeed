@@ -430,7 +430,7 @@ class RCAAgent:
             update={
                 "service_id": service_id,
                 "sop_step_id": qualified_step_id,
-                "rationale": expected.instruction,
+                "rationale": step.rationale.strip() or expected.instruction,
             }
         )
 
